@@ -1,0 +1,409 @@
+[
+  {
+    "id": "0",
+    "title": "PHASE 0: Project Foundation",
+    "description": "Setup project structure, documentation, and directory layout",
+    "details": "Create necessary directories (tools/, docs/), establish documentation files, and setup project foundation. This phase prepares the repository for implementation.",
+    "status": "done",
+    "priority": "high",
+    "dependencies": [],
+    "subtasks": [
+      {
+        "id": "0.1",
+        "title": "Create Project Plan Document",
+        "description": "Create comprehensive project plan following Sirius documentation standards",
+        "details": "Create documentation/nse-auto-sync-plan.md with complete YAML front matter, project overview, technical approach, success criteria, risk assessment, and timeline. Follow Sirius documentation template standards.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "testStrategy": "Review project plan for completeness, verify YAML front matter is correct, ensure all sections are filled"
+      },
+      {
+        "id": "0.2",
+        "title": "Create Task Breakdown File",
+        "description": "Create detailed task breakdown in JSON format following Sirius task management standards",
+        "details": "Create tasks/nse-auto-sync.json with phased breakdown, clear dependencies, test strategies, and priorities. Include all implementation tasks and final cleanup task.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "testStrategy": "Validate JSON syntax, verify all tasks have required fields, check dependency logic is sound"
+      },
+      {
+        "id": "0.3",
+        "title": "Create Directory Structure",
+        "description": "Setup required directories for tools and documentation",
+        "details": "Create tools/ directory for Go manifest builder and sync script, create docs/ directory for technical documentation. Ensure proper .gitignore entries if needed.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["0.1", "0.2"],
+        "testStrategy": "Verify directories exist and are properly tracked in git"
+      }
+    ]
+  },
+  {
+    "id": "1",
+    "title": "PHASE 1: Manifest Builder Implementation",
+    "description": "Implement Go tool to generate/update manifest.json from scripts/ directory",
+    "details": "Create robust Go CLI that reads existing manifest.json, discovers NSE scripts, generates entries for new scripts while preserving existing keys, infers protocol from filename, and writes deterministic output.",
+    "status": "done",
+    "priority": "high",
+    "dependencies": ["0"],
+    "subtasks": [
+      {
+        "id": "1.1",
+        "title": "Create Go Module Structure",
+        "description": "Initialize Go module for manifest builder tool",
+        "details": "Create tools/build-manifest/ directory, initialize Go module with go mod init, setup main.go skeleton with command-line flags for manifest path, scripts directory, and write mode.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["0.3"],
+        "testStrategy": "Verify go.mod exists, test go build succeeds, verify --help flag works"
+      },
+      {
+        "id": "1.2",
+        "title": "Implement Manifest Loading Logic",
+        "description": "Add logic to load existing manifest.json and parse into Go structs",
+        "details": "Define Go structs for Manifest and ScriptEntry matching existing schema (name, version, description, scripts). Implement loadOrInitManifest() function that reads existing manifest.json or initializes with defaults if not found. Include error handling for invalid JSON.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.1"],
+        "testStrategy": "Test loading current manifest.json successfully, test initialization with missing file, test error handling with invalid JSON"
+      },
+      {
+        "id": "1.3",
+        "title": "Implement Script Discovery",
+        "description": "Add logic to discover all *.nse files in scripts/ directory",
+        "details": "Implement discoverScripts() function using filepath.WalkDir to find all *.nse files recursively in scripts/ directory. Return sorted list of relative paths. Handle edge cases like empty directory, nested directories (future-proof).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.1"],
+        "testStrategy": "Test with current scripts/ directory (2 scripts), verify all .nse files found, test with nested directories"
+      },
+      {
+        "id": "1.4",
+        "title": "Implement Key Preservation Logic",
+        "description": "Add logic to preserve existing manifest keys for known scripts",
+        "details": "Build map of existing path \u2192 key from current manifest. When processing discovered scripts, check if path already has a manifest entry and preserve that key. For new scripts, generate key as {filename}.nse format.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.2", "1.3"],
+        "testStrategy": "Test that 'vulners' and 'smb-vuln-ms17-010.nse' keys are preserved, test new script gets correct key format"
+      },
+      {
+        "id": "1.5",
+        "title": "Implement Protocol Inference",
+        "description": "Add protocol inference from script filename prefixes",
+        "details": "Implement inferProtocol() function with prefix map (smb\u2192smb, http\u2192http, ssh\u2192ssh, ftp\u2192ftp, smtp\u2192smtp, mysql\u2192mysql, etc.). Return '*' as default for scripts without recognized prefix. Make extensible for future protocols.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["1.1"],
+        "testStrategy": "Test known prefixes return correct protocols, test unknown prefix returns '*', verify smb-vuln-ms17-010 gets 'smb'"
+      },
+      {
+        "id": "1.6",
+        "title": "Implement Deterministic JSON Output",
+        "description": "Add logic to write manifest.json with stable, sorted key order",
+        "details": "Implement marshalPrettySorted() to ensure scripts are written in alphabetic order for clean git diffs. Use 2-space indentation matching existing manifest.json formatting. Handle proper JSON escaping and formatting.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["1.4", "1.5"],
+        "testStrategy": "Verify output matches existing manifest.json format, test keys are alphabetically sorted, verify indentation is correct"
+      },
+      {
+        "id": "1.7",
+        "title": "Add Command-Line Interface",
+        "description": "Implement CLI flags and command handling",
+        "details": "Add flags: -manifest (path), -scripts (directory), -write (bool), -name (override), -version (override). Implement flag parsing with defaults. Add --help documentation. Handle errors gracefully with clear messages.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["1.6"],
+        "testStrategy": "Test all flags work correctly, test --help output, test error messages are clear"
+      },
+      {
+        "id": "1.8",
+        "title": "Test Manifest Builder Locally",
+        "description": "Comprehensive local testing of manifest builder with current repository state",
+        "details": "Run manifest builder against current sirius-nse repository, verify output matches existing manifest.json exactly (with possible formatting changes), test with --write=false (dry-run), verify backward compatibility preserved.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.7"],
+        "testStrategy": "Run tool against current repo, diff output with existing manifest.json, verify no functional changes to entries"
+      }
+    ]
+  },
+  {
+    "id": "2",
+    "title": "PHASE 2: Sync Script Implementation",
+    "description": "Create shell script to sync NSE scripts from upstream nmap/nmap repository",
+    "details": "Implement portable bash script that uses git sparse checkout to fetch only /scripts directory from nmap/nmap GitHub mirror, copies new/changed scripts to sirius-nse/scripts/, and handles errors gracefully.",
+    "status": "done",
+    "priority": "high",
+    "dependencies": ["1"],
+    "subtasks": [
+      {
+        "id": "2.1",
+        "title": "Create Sync Script Skeleton",
+        "description": "Create tools/sync-from-nmap.sh with basic structure and error handling",
+        "details": "Create bash script with set -euo pipefail for strict error handling, environment variable support (UPSTREAM_REPO, UPSTREAM_REF), temporary directory management with cleanup trap, and basic logging to stdout.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["0.3"],
+        "testStrategy": "Verify script is executable, test error handling with intentional failures, verify cleanup happens on exit"
+      },
+      {
+        "id": "2.2",
+        "title": "Implement Sparse Checkout Logic",
+        "description": "Add git sparse checkout to fetch only /scripts directory from upstream",
+        "details": "Use git clone --depth=1 --filter=blob:none --sparse for minimal clone, then git sparse-checkout set scripts to fetch only scripts/ directory. Use temporary working directory. Handle network errors and timeouts.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["2.1"],
+        "testStrategy": "Test sparse checkout works correctly, verify only /scripts directory fetched, test with network timeout simulation"
+      },
+      {
+        "id": "2.3",
+        "title": "Implement File Copy Logic",
+        "description": "Add logic to copy new/changed .nse files to sirius-nse/scripts/",
+        "details": "Use find to locate all *.nse files in temporary checkout, compare with existing scripts/ using cmp to identify changes, copy only new/changed files to scripts/ directory. Log which files were updated.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["2.2"],
+        "testStrategy": "Test copying new files works, test unchanged files are skipped, verify logging shows which files changed"
+      },
+      {
+        "id": "2.4",
+        "title": "Test Sync Script Locally",
+        "description": "Test sync script end-to-end against actual nmap/nmap repository",
+        "details": "Run sync script locally to fetch upstream scripts, verify it completes successfully, check that new scripts are copied to scripts/ directory, verify existing scripts are not unnecessarily touched if unchanged.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["2.3"],
+        "testStrategy": "Run script and verify completion, check git status shows new files, verify existing scripts unchanged if not modified upstream"
+      }
+    ]
+  },
+  {
+    "id": "3",
+    "title": "PHASE 3: CI/CD Workflows",
+    "description": "Implement GitHub Actions workflows for automated sync and validation",
+    "details": "Create two workflows: sync-nse.yml for scheduled sync from upstream with automatic PR creation, and validate.yml for PR/push validation of manifest correctness and JSON syntax.",
+    "status": "done",
+    "priority": "high",
+    "dependencies": ["2"],
+    "subtasks": [
+      {
+        "id": "3.1",
+        "title": "Create Sync Workflow",
+        "description": "Implement .github/workflows/sync-nse.yml for automated synchronization",
+        "details": "Create workflow triggered on schedule (cron: '0 */6 * * *' for every 6 hours) and workflow_dispatch. Steps: checkout repo, setup Go, run sync script, run manifest builder, create PR with peter-evans/create-pull-request. Set proper permissions (contents: write, pull-requests: write).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.8", "2.4"],
+        "testStrategy": "Test workflow with manual dispatch, verify PR is created with correct changes, test schedule trigger"
+      },
+      {
+        "id": "3.2",
+        "title": "Create Validation Workflow",
+        "description": "Implement .github/workflows/validate.yml for PR validation",
+        "details": "Create workflow triggered on pull_request and push to main. Steps: checkout repo, validate manifest.json is valid JSON, validate all paths in manifest.scripts exist on disk. Use Python for simple validation script inline in workflow.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["1.8"],
+        "testStrategy": "Test workflow on sample PR, verify JSON validation catches syntax errors, verify path validation catches missing files"
+      },
+      {
+        "id": "3.3",
+        "title": "Configure PR Template",
+        "description": "Setup PR template with proper title, body, and labels for automated sync PRs",
+        "details": "Configure create-pull-request action with descriptive commit message ('chore(sync): update NSE scripts from nmap/nmap'), PR title, body with upstream source link and summary, branch name (chore/sync-nse), base branch (main), and labels (automation, sync).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["3.1"],
+        "testStrategy": "Verify PR has proper title and description, verify labels are applied, verify branch name is consistent"
+      },
+      {
+        "id": "3.4",
+        "title": "Test CI Workflows End-to-End",
+        "description": "Test complete CI workflow from trigger to PR creation and validation",
+        "details": "Manually trigger sync workflow, verify it runs successfully, check PR is created correctly, verify validation workflow runs on the PR and passes. Test that validation catches intentional errors.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": ["3.2", "3.3"],
+        "testStrategy": "Trigger workflow manually, verify all steps pass, verify PR created and validated, test error cases"
+      }
+    ]
+  },
+  {
+    "id": "4",
+    "title": "PHASE 4: Documentation",
+    "description": "Create comprehensive documentation for manifest format, sync design, and usage",
+    "details": "Write technical documentation explaining manifest.json schema, backward compatibility rules, sync system architecture, and how to extend/maintain the system. Update main README with auto-sync information.",
+    "status": "done",
+    "priority": "medium",
+    "dependencies": ["3"],
+    "subtasks": [
+      {
+        "id": "4.1",
+        "title": "Write MANIFEST-SPEC.md",
+        "description": "Document manifest.json schema, field meanings, and compatibility rules",
+        "details": "Create docs/MANIFEST-SPEC.md explaining manifest structure (name, version, description, scripts), ScriptEntry fields (name, path, protocol), key preservation rules for backward compatibility, protocol inference logic, and examples.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["1.8"],
+        "testStrategy": "Review documentation for completeness, verify examples are accurate, check clarity for future contributors"
+      },
+      {
+        "id": "4.2",
+        "title": "Write SYNC-DESIGN.md",
+        "description": "Document sync system architecture and operational details",
+        "details": "Create docs/SYNC-DESIGN.md explaining sync workflow, sparse checkout approach, PR creation process, validation checks, schedule configuration, manual triggering, troubleshooting, and future enhancements.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["3.4"],
+        "testStrategy": "Review documentation for technical accuracy, verify troubleshooting section is helpful, check examples work"
+      },
+      {
+        "id": "4.3",
+        "title": "Update Main README",
+        "description": "Update repository README.md with auto-sync information and usage",
+        "details": "Add section to README.md explaining auto-sync feature, how it works at high level, link to detailed documentation (MANIFEST-SPEC.md, SYNC-DESIGN.md), explain contribution process for custom scripts, and note compatibility with Sirius.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": ["4.1", "4.2"],
+        "testStrategy": "Verify README is clear and helpful for new users, check all links work, ensure it matches Sirius documentation style"
+      },
+      {
+        "id": "4.4",
+        "title": "Add Developer Documentation",
+        "description": "Document how to extend and maintain the auto-sync system",
+        "details": "Add CONTRIBUTING.md or section in README explaining how to: add new protocol prefixes, modify sync schedule, add validation checks, test changes locally, debug CI failures, and propose enhancements.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": ["4.3"],
+        "testStrategy": "Review for usefulness to future contributors, verify instructions are complete and accurate"
+      }
+    ]
+  },
+  {
+    "id": "5",
+    "title": "PHASE 5: Testing & Validation",
+    "description": "Comprehensive end-to-end testing of the complete auto-sync system",
+    "details": "Test the complete workflow from upstream changes to PR merge, verify backward compatibility, test edge cases and error conditions, and validate that Sirius integration remains unaffected.",
+    "status": "pending",
+    "priority": "high",
+    "dependencies": ["4"],
+    "subtasks": [
+      {
+        "id": "5.1",
+        "title": "Test Backward Compatibility",
+        "description": "Verify existing Sirius integration is not affected",
+        "details": "Test that existing manifest entries for 'vulners' and 'smb-vuln-ms17-010.nse' are preserved exactly, verify new scripts don't conflict with existing keys, test manifest.json format matches existing schema, confirm Sirius engine can consume updated manifest.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": ["3.4"],
+        "testStrategy": "Compare old and new manifest.json for existing entries, verify schema unchanged, test with Sirius engine if possible"
+      },
+      {
+        "id": "5.2",
+        "title": "Test Complete Sync Workflow",
+        "description": "End-to-end test from sync trigger to PR merge",
+        "details": "Manually trigger sync workflow, monitor execution, verify PR created correctly, test validation passes, manually review PR for correctness, merge PR, verify merged changes are correct.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": ["5.1"],
+        "testStrategy": "Execute complete workflow and verify each step, check final merged state is correct"
+      },
+      {
+        "id": "5.3",
+        "title": "Test Error Handling",
+        "description": "Test system behavior with various error conditions",
+        "details": "Test scenarios: upstream repository unavailable, network timeout, malformed manifest.json, missing scripts/ directory, invalid NSE file, CI permission errors. Verify graceful failures and clear error messages.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": ["5.2"],
+        "testStrategy": "Simulate error conditions and verify system handles them gracefully with clear error messages"
+      },
+      {
+        "id": "5.4",
+        "title": "Test Large Sync (Initial Full Sync)",
+        "description": "Test first full sync that will add ~600+ NSE scripts",
+        "details": "Perform first complete sync from upstream nmap/nmap, expect large PR with hundreds of new scripts. Verify manifest.json is generated correctly for all scripts, check PR size is manageable, verify validation passes, spot-check protocol inference for various script types.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": ["5.2"],
+        "testStrategy": "Execute first full sync, review generated manifest for correctness, verify all scripts copied, check protocol inference"
+      },
+      {
+        "id": "5.5",
+        "title": "Performance Testing",
+        "description": "Verify sync and manifest generation performance meets requirements",
+        "details": "Measure sync script execution time (target < 5 min), measure manifest builder execution time, verify CI workflow completes within reasonable time (< 10 min total), check git operations are efficient.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": ["5.4"],
+        "testStrategy": "Time all operations, verify they meet performance targets, optimize if needed"
+      }
+    ]
+  },
+  {
+    "id": "6",
+    "title": "PHASE 6: Cleanup & Documentation",
+    "description": "Final cleanup, documentation updates, and project completion",
+    "details": "Complete final tasks to close out the project: remove temporary files, ensure all documentation is current, merge any remaining changes, and prepare for future maintenance.",
+    "status": "pending",
+    "priority": "medium",
+    "dependencies": ["5"],
+    "subtasks": [
+      {
+        "id": "6.1",
+        "title": "Code Review and Cleanup",
+        "description": "Review all code for quality and remove temporary files",
+        "details": "Review all Go code, shell scripts, and workflows for best practices and code quality. Remove any temporary test files, debug outputs, or commented code. Ensure consistent formatting and style.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": ["5.5"],
+        "testStrategy": "Review all code changes, verify no temporary files remain, check code formatting is consistent"
+      },
+      {
+        "id": "6.2",
+        "title": "Update Project Documentation",
+        "description": "Ensure all documentation is complete and accurate",
+        "details": "Review and update all documentation files (project plan, README, MANIFEST-SPEC, SYNC-DESIGN, CONTRIBUTING) for accuracy and completeness. Fix any outdated information discovered during implementation. Add lessons learned notes.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": ["6.1"],
+        "testStrategy": "Read through all documentation, verify accuracy against implementation, check for clarity"
+      },
+      {
+        "id": "6.3",
+        "title": "Configure Production Schedule",
+        "description": "Enable production sync schedule and verify it works",
+        "details": "Ensure sync workflow schedule is properly configured for every 6 hours, verify cron syntax is correct, test that scheduled trigger works (may need to wait for first scheduled run or check workflow logs).",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": ["5.4"],
+        "testStrategy": "Verify schedule configuration in workflow file, monitor for first scheduled execution"
+      },
+      {
+        "id": "6.4",
+        "title": "Create Handoff Documentation",
+        "description": "Document system for future maintainers",
+        "details": "Create or update documentation explaining how to maintain the sync system: monitoring PR creation, handling failed syncs, adding new features, debugging issues, adjusting schedule, and handling upstream changes to Nmap repository structure.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": ["6.2"],
+        "testStrategy": "Verify documentation is complete for future maintainers, include troubleshooting common issues"
+      },
+      {
+        "id": "6.5",
+        "title": "Project Completion and Archive",
+        "description": "Finalize project and archive planning documents",
+        "details": "Mark all tasks as complete, update project plan with final status and lessons learned, move project plan to appropriate archive location if needed, update any project tracking systems, celebrate completion.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": ["6.1", "6.2", "6.3", "6.4"],
+        "testStrategy": "Verify all tasks marked complete, ensure documentation is archived properly, confirm project goals achieved"
+      }
+    ]
+  }
+]

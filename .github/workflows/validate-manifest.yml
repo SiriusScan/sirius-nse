@@ -1,0 +1,143 @@
+name: Validate Manifest
+
+on:
+  pull_request:
+    paths:
+      - 'manifest.json'
+      - 'scripts/**'
+  push:
+    branches: [ main ]
+    paths:
+      - 'manifest.json'
+      - 'scripts/**'
+
+jobs:
+  validate:
+    name: Validate manifest.json
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate JSON Syntax
+        run: |
+          python3 - << 'EOF'
+          import json
+          import sys
+          
+          try:
+              with open('manifest.json', 'r') as f:
+                  manifest = json.load(f)
+              print("✓ manifest.json is valid JSON")
+              
+              # Check required fields
+              required_fields = ['name', 'version', 'description', 'scripts']
+              for field in required_fields:
+                  if field not in manifest:
+                      print(f"✗ Missing required field: {field}")
+                      sys.exit(1)
+              print(f"✓ All required fields present")
+              
+              # Check scripts structure
+              if not isinstance(manifest.get('scripts'), dict):
+                  print("✗ 'scripts' must be an object/dict")
+                  sys.exit(1)
+              print(f"✓ Found {len(manifest['scripts'])} script entries")
+              
+          except json.JSONDecodeError as e:
+              print(f"✗ Invalid JSON: {e}")
+              sys.exit(1)
+          except Exception as e:
+              print(f"✗ Error: {e}")
+              sys.exit(1)
+          EOF
+
+      - name: Validate Script Paths Exist
+        run: |
+          python3 - << 'EOF'
+          import json
+          import os
+          import sys
+          
+          with open('manifest.json', 'r') as f:
+              manifest = json.load(f)
+          
+          missing = []
+          for key, entry in manifest.get('scripts', {}).items():
+              path = entry.get('path', '')
+              if not path:
+                  missing.append((key, '(no path specified)'))
+              elif not os.path.exists(path):
+                  missing.append((key, path))
+          
+          if missing:
+              print("✗ Missing script files referenced by manifest:")
+              for key, path in missing:
+                  print(f"  - {key}: {path}")
+              sys.exit(1)
+          
+          print(f"✓ All {len(manifest['scripts'])} manifest paths exist")
+          EOF
+
+      - name: Validate Script Entry Structure
+        run: |
+          python3 - << 'EOF'
+          import json
+          import sys
+          
+          with open('manifest.json', 'r') as f:
+              manifest = json.load(f)
+          
+          errors = []
+          required_entry_fields = ['name', 'path', 'protocol']
+          
+          for key, entry in manifest.get('scripts', {}).items():
+              if not isinstance(entry, dict):
+                  errors.append(f"{key}: entry must be an object")
+                  continue
+              
+              for field in required_entry_fields:
+                  if field not in entry:
+                      errors.append(f"{key}: missing required field '{field}'")
+              
+              # Validate path ends with .nse
+              if 'path' in entry and not entry['path'].endswith('.nse'):
+                  errors.append(f"{key}: path must end with .nse")
+          
+          if errors:
+              print("✗ Script entry validation errors:")
+              for error in errors:
+                  print(f"  - {error}")
+              sys.exit(1)
+          
+          print(f"✓ All script entries have valid structure")
+          EOF
+
+      - name: Check for Duplicate Paths
+        run: |
+          python3 - << 'EOF'
+          import json
+          import sys
+          
+          with open('manifest.json', 'r') as f:
+              manifest = json.load(f)
+          
+          paths = {}
+          for key, entry in manifest.get('scripts', {}).items():
+              path = entry.get('path', '')
+              if path in paths:
+                  print(f"✗ Duplicate path '{path}' found:")
+                  print(f"  - Key 1: {paths[path]}")
+                  print(f"  - Key 2: {key}")
+                  sys.exit(1)
+              paths[path] = key
+          
+          print(f"✓ No duplicate paths found")
+          EOF
+
+      - name: Summary
+        run: |
+          echo "======================================"
+          echo "✓ Manifest validation passed"
+          echo "======================================"
+
