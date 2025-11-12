@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Planned
+
 - Enhanced Lua linting with custom rules
 - CVE mapping and metadata extraction
 - Script adaptation pipeline for Sirius-specific optimizations
@@ -18,13 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added - Auto-Sync System Implementation 🚀
 
 #### Core Infrastructure
+
 - **Auto-Sync System**: Automated synchronization from upstream nmap/nmap repository
+
   - Scheduled sync every 6 hours via GitHub Actions
   - Sparse checkout for efficient script-only cloning
   - Automatic pull request creation for upstream changes
   - Manual sync trigger support via workflow_dispatch
 
 - **Manifest Builder Tool** (`tools/build-manifest/`)
+
   - Go-based manifest generator with deterministic output
   - Protocol inference from script filenames
   - Backward compatibility with existing manifest keys
@@ -38,13 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Change detection (new/updated/unchanged)
 
 #### GitHub Actions Workflows
+
 - **sync-nse.yml**: Automated synchronization workflow
-  - Runs every 6 hours (0 */6 * * *)
+
+  - Runs every 6 hours (0 _/6 _ \* \*)
   - Creates PRs with upstream changes
   - Includes sync statistics in PR description
   - Manual trigger support
 
 - **validate-manifest.yml**: Manifest integrity validation
+
   - Validates JSON syntax
   - Verifies script path existence
   - Checks manifest structure
@@ -56,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Repository dispatch to main Sirius repo
 
 #### NSE Scripts
+
 - **612 NSE Scripts**: Complete sync from upstream nmap/nmap
   - Vulnerability detection scripts (CVE checks, exploit detection)
   - Service enumeration and discovery
@@ -64,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Network mapping and reconnaissance
 
 #### Protocol Coverage
+
 - HTTP/HTTPS (150+ scripts)
 - SMB/SMB2 (35+ scripts)
 - SSH (10+ scripts)
@@ -74,7 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - And 40+ other protocols
 
 #### Documentation
+
 - **README.md**: Comprehensive project overview
+
   - Auto-sync system explanation
   - Usage guide for Sirius integration
   - Contributing guidelines
@@ -82,24 +93,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Future improvements roadmap (5-phase plan)
 
 - **docs/MANIFEST-SPEC.md**: Manifest specification
+
   - Complete JSON schema
   - Key preservation rules
   - Protocol inference logic
   - Usage examples
 
 - **docs/SYNC-DESIGN.md**: System architecture
+
   - Design decisions and rationale
   - CI/CD workflow explanation
   - Operational procedures
   - Performance considerations
 
 - **CONTRIBUTING.md**: Contributor guide
+
   - Development workflow
   - Code style guidelines
   - Testing procedures
   - PR process
 
 - **CHANGELOG.md**: This file
+
   - Version history
   - Change documentation
 
@@ -110,6 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Risk assessment
 
 #### Project Management
+
 - **tasks/nse-auto-sync.json**: Task tracking
   - Phased implementation plan
   - Detailed task breakdown
@@ -117,19 +133,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Test strategies
 
 #### Configuration
+
 - **.gitignore**: Build artifacts exclusion
   - Go binary (build-manifest)
   - Temporary files
   - OS-specific files
 
 ### Changed
+
 - **manifest.json**: Expanded from 2 to 612 script entries
+
   - Preserved existing keys for backward compatibility
   - Added protocol inference for all scripts
   - Deterministic alphabetical sorting
   - Consistent JSON formatting
 
 - **scripts/vulners.nse**: Updated to latest upstream version
+
   - Enhanced vulnerability detection
   - Updated CVE database references
 
@@ -138,11 +158,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Enhanced error handling
 
 ### Infrastructure
+
 - Repository structure reorganized for maintainability
 - Automated workflows for continuous integration
 - Documentation-driven development approach
 
 ### Statistics
+
 - **Files Changed**: 623 files
 - **Insertions**: 121,592 lines
 - **New Scripts**: 610 scripts added
@@ -154,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2024-XX-XX
 
 ### Initial Release
+
 - Basic repository structure
 - Two NSE scripts:
   - `vulners.nse`: Vulnerability detection via Vulners API
@@ -165,34 +188,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Version History Summary
 
-| Version | Date | Scripts | Key Feature |
-|---------|------|---------|-------------|
-| 1.0.0 | 2025-10-12 | 612 | Auto-sync system |
-| 0.1.0 | 2024-XX-XX | 2 | Initial release |
+| Version | Date       | Scripts | Key Feature      |
+| ------- | ---------- | ------- | ---------------- |
+| 1.0.0   | 2025-10-12 | 612     | Auto-sync system |
+| 0.1.0   | 2024-XX-XX | 2       | Initial release  |
 
 ## Migration Guide
 
 ### Upgrading from 0.1.0 to 1.0.0
 
 **For Sirius Integrations:**
+
 - No breaking changes - manifest keys preserved
 - 610 additional scripts now available
 - Protocol field now populated for all scripts
 - Same consumption pattern: `loadManifest("manifest.json")`
 
 **For Contributors:**
+
 - New manifest builder tool available: `./build-manifest`
 - Sync script for upstream updates: `./tools/sync-from-nmap.sh`
 - Enhanced documentation in `docs/` directory
 - CI/CD workflows for automated validation
 
 **Action Required:**
+
 - None - fully backward compatible
 - Optional: Review new scripts for enhanced scanning capabilities
 
 ## Future Releases
 
 ### Planned for 2.0.0 (Q1 2025)
+
 - Enhanced metadata with CVE mappings
 - Category tagging for scripts
 - Dependency tracking
@@ -200,6 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Performance profiling
 
 ### Planned for 3.0.0 (Q2 2025)
+
 - Script adaptation pipeline
 - Sirius-specific optimizations
 - Output format standardization
@@ -225,4 +253,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to this pr
 [Unreleased]: https://github.com/SiriusScan/sirius-nse/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/SiriusScan/sirius-nse/releases/tag/v1.0.0
 [0.1.0]: https://github.com/SiriusScan/sirius-nse/releases/tag/v0.1.0
+
 

@@ -19,6 +19,7 @@ Thank you for your interest in contributing to the sirius-nse repository! This d
 ### Our Pledge
 
 We are committed to providing a welcoming and inclusive environment for all contributors, regardless of:
+
 - Experience level
 - Background
 - Identity
@@ -128,6 +129,7 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 
 **Types:**
+
 - `feat`: New feature
 - `fix`: Bug fix
 - `docs`: Documentation changes
@@ -137,6 +139,7 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
 - `chore`: Maintenance tasks
 
 **Examples:**
+
 ```bash
 feat(scripts): add new vulnerability detection script
 fix(manifest): correct protocol inference for DNS scripts
@@ -151,7 +154,7 @@ chore(deps): update Go dependencies
 1. **Create Your Script**
 
    Place your `.nse` file in the `scripts/` directory:
-   
+
    ```bash
    # scripts/my-custom-vuln.nse
    ```
@@ -159,6 +162,7 @@ chore(deps): update Go dependencies
 2. **Script Requirements**
 
    Your script must:
+
    - Be valid Lua 5.3 syntax
    - Follow Nmap NSE conventions
    - Include comprehensive documentation
@@ -170,11 +174,11 @@ chore(deps): update Go dependencies
    ```lua
    description = [[
    Brief description of what the script does.
-   
+
    Longer explanation of the vulnerability or check,
    including CVE references if applicable.
    ]]
-   
+
    ---
    -- @usage
    -- nmap --script my-custom-vuln <target>
@@ -190,17 +194,17 @@ chore(deps): update Go dependencies
    --
    -- @xmloutput
    -- <elem key="state">VULNERABLE</elem>
-   
+
    author = "Your Name"
    license = "Same as Nmap--See https://nmap.org/book/man-legal.html"
    categories = {"vuln", "safe"}
-   
+
    local shortport = require "shortport"
    local http = require "http"
    local vulns = require "vulns"
-   
+
    portrule = shortport.http
-   
+
    action = function(host, port)
      local vuln = {
        title = "Vulnerability Title",
@@ -212,11 +216,11 @@ chore(deps): update Go dependencies
          'https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-XXXXX'
        }
      }
-     
+
      local report = vulns.Report:new(SCRIPT_NAME, host, port)
-     
+
      -- Your detection logic here
-     
+
      return report:make_output(vuln)
    end
    ```
@@ -226,7 +230,7 @@ chore(deps): update Go dependencies
    ```bash
    # Regenerate manifest.json
    ./build-manifest -write
-   
+
    # Verify your script appears
    python3 -c "import json; m=json.load(open('manifest.json')); print([k for k in m['scripts'] if 'my-custom' in k])"
    ```
@@ -236,7 +240,7 @@ chore(deps): update Go dependencies
    ```bash
    # Test with Nmap directly
    nmap --script scripts/my-custom-vuln.nse -p 80 target.example.com
-   
+
    # Lint the script
    luacheck scripts/my-custom-vuln.nse
    ```
@@ -251,6 +255,7 @@ When modifying upstream scripts:
 4. **Track Version**: Note which upstream version it's based on
 
 **Example:**
+
 ```lua
 -- Modified for Sirius integration - 2025-10-12
 -- Original: nmap/nmap @ commit abc123
@@ -302,6 +307,7 @@ Located in `.github/workflows/`:
 - **ci.yml**: Continuous integration
 
 Test workflow changes locally:
+
 ```bash
 # Install act
 brew install act  # macOS
@@ -389,11 +395,13 @@ nmap --script scripts/my-script.nse target.example.com
 ### Automated Testing
 
 Automated tests run via GitHub Actions on:
+
 - Pull requests
 - Pushes to main
 - Scheduled (for sync)
 
 View test results:
+
 ```bash
 # Via GitHub CLI
 gh run list
@@ -408,6 +416,7 @@ gh run view <run-id>
 ### Before Submitting
 
 **Checklist:**
+
 - [ ] Code follows project style guidelines
 - [ ] All tests pass locally
 - [ ] Documentation is updated
@@ -431,31 +440,38 @@ python3 -m json.tool manifest.json > /dev/null
 ### Submitting a Pull Request
 
 1. **Push to Your Fork**
+
    ```bash
    git push origin feature/my-feature
    ```
 
 2. **Create PR on GitHub**
+
    - Go to https://github.com/SiriusScan/sirius-nse
    - Click "New Pull Request"
    - Select your fork and branch
    - Fill out the PR template
 
 3. **PR Template**
+
    ```markdown
    ## Description
+
    Brief description of changes
-   
+
    ## Type of Change
+
    - [ ] New NSE script
    - [ ] Bug fix
    - [ ] Documentation update
    - [ ] Code improvement
-   
+
    ## Testing
+
    How was this tested?
-   
+
    ## Checklist
+
    - [ ] Code follows style guidelines
    - [ ] Self-review completed
    - [ ] Documentation updated
@@ -495,6 +511,7 @@ git push origin --delete feature/my-feature
 ### Getting Help
 
 **For questions about:**
+
 - **NSE Scripts**: [Nmap NSE Documentation](https://nmap.org/book/nse.html)
 - **Sirius Integration**: [Sirius Documentation](https://sirius.publickey.io)
 - **This Repository**: [GitHub Issues](https://github.com/SiriusScan/sirius-nse/issues)
@@ -502,6 +519,7 @@ git push origin --delete feature/my-feature
 ### Recognition
 
 Contributors are recognized in:
+
 - Commit history
 - Pull request comments
 - Release notes
@@ -512,6 +530,7 @@ Major contributors may be invited to join the maintainer team.
 ## License
 
 By contributing to sirius-nse, you agree that your contributions will be licensed under:
+
 - **NSE Scripts**: Nmap Public Source License (matches upstream)
 - **Tooling/Infrastructure**: Sirius Project License
 
@@ -520,6 +539,7 @@ See [LICENSE](LICENSE) for details.
 ## Questions?
 
 If you have questions not covered here:
+
 1. Check existing [Issues](https://github.com/SiriusScan/sirius-nse/issues)
 2. Ask in [Discussions](https://github.com/SiriusScan/Sirius/discussions)
 3. Open a new issue
@@ -529,4 +549,5 @@ If you have questions not covered here:
 **Thank you for contributing to sirius-nse!** 🎉
 
 Your contributions help make vulnerability scanning more accessible and effective for the entire security community.
+
 
