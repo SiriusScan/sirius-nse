@@ -4,6 +4,9 @@
 
 This repository contains Nmap Scripting Engine (NSE) scripts used by the [Sirius](https://sirius.publickey.io) vulnerability scanner. Scripts are automatically synchronized from the upstream Nmap project and registered via `manifest.json` for consumption by the Sirius engine.
 
+> **Legacy catalog.** Existing Sirius deployments still use this repository.
+> Submit new community scripts to [sirius-scripts](https://github.com/SiriusScan/sirius-scripts) and Pro scripts to the [private sirius-scripts-pro repository](https://github.com/SiriusScan/sirius-scripts-pro).
+
 ## Overview
 
 **Sirius** is an open-source vulnerability scanner that leverages Nmap's powerful NSE ecosystem for comprehensive security assessments. This repository serves as the centralized NSE script library for Sirius, with automated synchronization from upstream Nmap to ensure users always have access to the latest vulnerability detection capabilities.
@@ -93,48 +96,6 @@ for key, script := range manifest.Scripts {
 ```
 
 Scripts are executed during Sirius scan operations based on target protocols and scan configurations.
-
-## Contributing Custom Scripts
-
-### Adding a Custom NSE Script
-
-1. **Create script**: Place your `.nse` file in `scripts/` directory
-
-   ```bash
-   # Example: scripts/custom-vuln-check.nse
-   ```
-
-2. **Update manifest**: Run manifest builder
-
-   ```bash
-   cd tools/build-manifest
-   go build -o ../../build-manifest .
-   cd ../..
-   ./build-manifest -write
-   ```
-
-3. **Validate**: Check manifest is correct
-
-   ```bash
-   python3 -m json.tool manifest.json
-   ```
-
-4. **Commit and PR**:
-   ```bash
-   git add scripts/custom-vuln-check.nse manifest.json
-   git commit -m "feat(nse): add custom vulnerability check script"
-   git push origin feature/custom-script
-   # Open PR on GitHub
-   ```
-
-### Script Requirements
-
-- **Valid NSE**: Must be syntactically correct Lua 5.3
-- **Nmap Compatible**: Should follow Nmap NSE conventions
-- **Documented**: Include description and usage comments
-- **Safe**: Avoid destructive operations (follow NSE "safe" category guidelines)
-
-**See**: [Nmap NSE Documentation](https://nmap.org/book/nse.html) for script development
 
 ## Development
 
