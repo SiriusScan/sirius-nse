@@ -46,8 +46,8 @@ We are committed to providing a welcoming and inclusive environment for all cont
 ### Prerequisites
 
 - **Git**: Version control
-- **Go**: 1.22+ (for manifest builder)
-- **Python**: 3.8+ (for validation scripts)
+- **Python**: 3.10+ (for `tools/validate-manifests.py` and unit tests; standard library only)
+- **Go**: 1.24+ (optional, for installing the Scribe CLI via `go install github.com/SiriusScan/scribe/cmd/scribe@v1.140.0`)
 - **GitHub Account**: For pull requests
 
 ### Fork and Clone
@@ -68,20 +68,19 @@ git remote -v
 ### Setup Development Environment
 
 ```bash
-# Install Go dependencies
-cd tools/build-manifest
-go mod download
-cd ../..
+# Make tools executable
+chmod +x tools/validate-manifests.py tools/sync-from-nmap.sh
 
-# Build manifest tool
-go build -o build-manifest ./tools/build-manifest
+# Run validator unit tests and verify current manifests
+python3 -m unittest discover -s tools -p 'test_*.py' -v
+python3 tools/validate-manifests.py
 
-# Make sync script executable
-chmod +x tools/sync-from-nmap.sh
-
-# Verify setup
-./build-manifest --help
+# Optional: install Scribe CLI to lint and run Scribe modules locally
+go install github.com/SiriusScan/scribe/cmd/scribe@v1.140.0
+python3 tools/validate-manifests.py --scribe-bin "$(go env GOPATH)/bin/scribe"
 ```
+
+> **Note**: Earlier docs mentioned `tools/build-manifest/`; that Go generator does not exist in this repository. Maintain `manifest.json`, `defaults.json`, and `scribe/manifest.json` directly and validate them with `tools/validate-manifests.py`.
 
 ## Development Workflow
 
@@ -225,24 +224,37 @@ chore(deps): update Go dependencies
    end
    ```
 
-4. **Update Manifest**
+4. **Update Manifest (and `defaults.json` if needed)**
+
+   Add your script entry to `manifest.json` keyed by `<filename>.nse` with `name`, `path`, and `protocol`. If the script should run in every built-in scan profile, add `<name>` (without `.nse`) to `defaults.json`. Then validate:
 
    ```bash
-   # Regenerate manifest.json
-   ./build-manifest -write
-
-   # Verify your script appears
-   python3 -c "import json; m=json.load(open('manifest.json')); print([k for k in m['scripts'] if 'my-custom' in k])"
+   python3 tools/validate-manifests.py
    ```
 
 5. **Test Your Script**
 
    ```bash
-   # Test with Nmap directly
-   nmap --script scripts/my-custom-vuln.nse -p 80 target.example.com
+   # Test with Nmap directly against a local loopback fixture
+   nmap --script scripts/my-custom-vuln.nse -p <port> 127.0.0.1
 
    # Lint the script
    luacheck scripts/my-custom-vuln.nse
+   ```
+
+### Adding a New Scribe Module (`scribe/`)
+
+1. **Create Your Module**: Place a single `sirius`-dialect Lua file at `scribe/<id>.lua` (<= 1 MiB, regular file, `<id>` matching `^[a-z0-9][a-z0-9._-]{0,127}$`).
+2. **Register in `scribe/manifest.json`**: Add an entry under `modules["<id>"]` with `id`, `path`, `sha256`, `dialect: "sirius"`, `min_api_version: 1`, `title`, `description`, `cve`, `severity`, `capabilities` (subset of `http.get`, `http.head`, `tcp.exchange`), `enabled_by_default`, `references`, and optional `target_hints`. See [docs/SCRIBE-MANIFEST-SPEC.md](docs/SCRIBE-MANIFEST-SPEC.md).
+3. **Update Hashes and Validate**:
+   ```bash
+   python3 tools/validate-manifests.py --fix-hashes --scribe-bin /usr/local/bin/scribe
+   ```
+4. **Lint and Run Locally**:
+   ```bash
+   /usr/local/bin/scribe --dialect sirius --script scribe/<id>.lua --check
+   /usr/local/bin/scribe --dialect sirius --script scribe/<id>.lua \
+     --host 127.0.0.1 --port <port> --protocol tcp --service http
    ```
 
 ### Modifying Existing Scripts
@@ -266,24 +278,16 @@ When modifying upstream scripts:
 
 ## Contributing Code
 
-### Manifest Builder (Go)
+### Manifest Validator (Python 3 stdlib)
 
-Located in `tools/build-manifest/`:
+Located in `tools/validate-manifests.py` with tests in `tools/test_validate_manifests.py`:
 
 ```bash
-cd tools/build-manifest
+# Run unit tests
+python3 -m unittest discover -s tools -p 'test_*.py' -v
 
-# Run tests
-go test ./...
-
-# Format code
-go fmt ./...
-
-# Run linter
-golangci-lint run
-
-# Build
-go build -o build-manifest .
+# Validate repository manifests
+python3 tools/validate-manifests.py --scribe-bin /usr/local/bin/scribe
 ```
 
 ### Sync Script (Bash)
@@ -331,7 +335,8 @@ act -W .github/workflows/validate-manifest.yml
 
 - **README.md**: Project overview and quick start
 - **CONTRIBUTING.md**: This file
-- **docs/MANIFEST-SPEC.md**: Manifest specification
+- **docs/MANIFEST-SPEC.md**: NSE `manifest.json` and `defaults.json` specification
+- **docs/SCRIBE-MANIFEST-SPEC.md**: Scribe `scribe/manifest.json` and module specification
 - **docs/SYNC-DESIGN.md**: Sync system architecture
 - **CHANGELOG.md**: Version history
 
@@ -352,17 +357,14 @@ aspell check README.md
 
 ### Manual Testing
 
-#### Test Manifest Generation
+#### Validate Manifests & Unit Tests
 
 ```bash
-# Dry run
-./build-manifest -write=false > test-manifest.json
+# Run validator unit tests
+python3 -m unittest discover -s tools -p 'test_*.py' -v
 
-# Compare with current
-diff manifest.json test-manifest.json
-
-# Validate JSON
-python3 -m json.tool test-manifest.json > /dev/null
+# Validate all manifests and lint Scribe modules
+python3 tools/validate-manifests.py --scribe-bin /usr/local/bin/scribe
 ```
 
 #### Test Script Sync
@@ -374,9 +376,8 @@ python3 -m json.tool test-manifest.json > /dev/null
 # Check for new scripts
 git status scripts/
 
-# Verify manifest update
-./build-manifest -write
-git diff manifest.json
+# After updating manifest.json, validate
+python3 tools/validate-manifests.py
 ```
 
 #### Test Individual Scripts
@@ -432,9 +433,8 @@ git checkout feature/my-feature
 git rebase main
 
 # Run final checks
-./build-manifest -write
-luacheck scripts/*.nse
-python3 -m json.tool manifest.json > /dev/null
+python3 -m unittest discover -s tools -p 'test_*.py' -v
+python3 tools/validate-manifests.py --scribe-bin /usr/local/bin/scribe
 ```
 
 ### Submitting a Pull Request

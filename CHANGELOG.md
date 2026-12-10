@@ -7,9 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Scribe Module Channel (`scribe/`)**:
+  - Added `scribe/manifest.json` (`schema_version: 1`, `name: "sirius-scribe"`, `version: "0.1.0"`) with SHA-256 integrity hashes, capability allowlists (`http.get`, `http.head`, `tcp.exchange`), and optional `target_hints`.
+  - Added `scribe/sirius-selftest.lua`, a harmless example `sirius`-dialect Scribe module (`enabled_by_default: false`, `severity: "info"`).
+- **Default NSE Script List (`defaults.json`)**:
+  - Added `defaults.json` (`schema_version: 1`) for declaring NSE scripts run across every built-in scan profile in addition to each profile's own script list.
+- **Unified Manifest Validator (`tools/validate-manifests.py` & `tools/test_validate_manifests.py`)**:
+  - Pure Python 3 standard library validator covering `manifest.json`, `defaults.json`, and `scribe/manifest.json` (including SHA-256 checks, symlink/containment checks, 1 MiB size limit, `--fix-hashes`, and optional `--scribe-bin` linting).
+- **Documentation (`docs/SCRIBE-MANIFEST-SPEC.md`)**:
+  - Documented the Scribe manifest and module contract, allowed capabilities, result surfacing in Sirius (findings vs. patch review candidates), runtime auto-update behavior, and local CLI testing commands.
+
+### Changed
+
+- Updated `.github/workflows/validate-manifest.yml` to run `tools/validate-manifests.py` unit tests and validate all manifests with Scribe `v1.140.0` (`--scribe-bin`).
+- Updated `.github/workflows/ci.yml` to use `tools/validate-manifests.py` (replacing the skipped missing-schema AJV step) and run `luacheck` in advisory mode with NSE globals.
+- Paused the broken 6-hour schedule in `.github/workflows/sync-nse.yml` and added an explicit guard for the missing `tools/build-manifest/` tool.
+- Updated `README.md`, `CONTRIBUTING.md`, and `docs/MANIFEST-SPEC.md` to document both module types, `defaults.json`, and accurate tooling status (removing claims that `tools/build-manifest/` exists in this repo).
+
 ### Planned
 
-- Enhanced Lua linting with custom rules
+- Enhanced Lua linting with custom `.luacheckrc` rules
 - CVE mapping and metadata extraction
 - Script adaptation pipeline for Sirius-specific optimizations
 - Community script submission system

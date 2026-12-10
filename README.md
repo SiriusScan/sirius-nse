@@ -1,40 +1,54 @@
 # sirius-nse
 
-**NSE Scripts Repository for Sirius Vulnerability Scanner**
+**Scan Modules Repository (NSE & Scribe) for Sirius Vulnerability Scanner**
 
-This repository contains Nmap Scripting Engine (NSE) scripts used by the [Sirius](https://sirius.publickey.io) vulnerability scanner. Scripts are automatically synchronized from the upstream Nmap project and registered via `manifest.json` for consumption by the Sirius engine.
+This repository is the runtime scan-module channel for the [Sirius](https://sirius.publickey.io) vulnerability scanner (`app-scanner`). It distributes two module types:
+
+1. **Nmap Scripting Engine (NSE) scripts** (`manifest.json`, `scripts/*.nse`, and `defaults.json`)
+2. **Scribe (`sirius`-dialect) Lua modules** (`scribe/manifest.json` and `scribe/*.lua`) executed by the embedded [Scribe](https://github.com/SiriusScan/scribe) Lua 5.4 runtime
+
+Sirius Community's scanner fetches this repository on startup, hourly, and on demand so new detections reach installations without rebuilding images.
 
 ## Overview
 
-**Sirius** is an open-source vulnerability scanner that leverages Nmap's powerful NSE ecosystem for comprehensive security assessments. This repository serves as the centralized NSE script library for Sirius, with automated synchronization from upstream Nmap to ensure users always have access to the latest vulnerability detection capabilities.
+**Sirius** is an open-source vulnerability scanner that combines Nmap's NSE ecosystem with Scribe's bounded Lua 5.4 runtime. This repository serves as the unified module distribution channel for both engines.
 
 ### Key Features
 
-- 🔄 **Automated Sync**: Scripts automatically synchronized from [nmap/nmap](https://github.com/nmap/nmap) every 6 hours
-- 📋 **Manifest Registry**: `manifest.json` provides structured metadata for each script
-- 🔒 **Backward Compatible**: Existing integrations preserved through intelligent key management
-- ✅ **Validated**: Automated validation ensures manifest correctness
-- 🚀 **CI/CD Integration**: GitHub Actions workflows for sync and validation
+- 📦 **Two Module Channels**: Classic NSE scripts (`scripts/*.nse` + `manifest.json` + `defaults.json`) and Scribe Lua modules (`scribe/*.lua` + `scribe/manifest.json`)
+- 🔐 **Integrity Verification**: Scribe modules include SHA-256 hashes, explicit capability allowlists (`http.get`, `http.head`, `tcp.exchange`), and 1 MiB / no-symlink constraints
+- 🔒 **Backward Compatible**: Existing `manifest.json` schema and legacy keys (`"vulners"`) remain unchanged
+- ✅ **Validated**: `tools/validate-manifests.py` validates all three manifests and runs `scribe --check` in CI
+- 🚀 **CI/CD Integration**: GitHub Actions workflows for manifest/module validation and upstream NSE sync
 
 ## Repository Structure
 
 ```
 sirius-nse/
-├── scripts/              # NSE script files (*.nse)
+├── manifest.json                   # NSE script registry (schema unchanged)
+├── defaults.json                   # Default NSE scripts run across built-in scan profiles
+├── scripts/                        # NSE script files (*.nse)
 │   ├── vulners.nse
 │   ├── smb-vuln-ms17-010.nse
 │   └── ...
-├── manifest.json         # Script registry consumed by Sirius
+├── scribe/                         # Scribe (sirius-dialect) Lua modules
+│   ├── manifest.json               # Scribe module registry with SHA-256 hashes
+│   └── sirius-selftest.lua         # Harmless example selftest module
 ├── tools/
-│   ├── build-manifest/   # Go tool to generate manifest.json
-│   └── sync-from-nmap.sh # Bash script to sync from upstream
+│   ├── validate-manifests.py       # Pure-stdlib validator for all manifests (+ --fix-hashes / --scribe-bin)
+│   ├── test_validate_manifests.py  # Unit tests for the manifest validator
+│   └── sync-from-nmap.sh           # Bash script to sync NSE scripts from upstream Nmap
 ├── docs/
-│   ├── MANIFEST-SPEC.md  # Manifest schema documentation
-│   └── SYNC-DESIGN.md    # Auto-sync system design
+│   ├── MANIFEST-SPEC.md            # NSE manifest.json and defaults.json specification
+│   ├── SCRIBE-MANIFEST-SPEC.md     # Scribe manifest, module contract, and CLI test guide
+│   └── SYNC-DESIGN.md              # Auto-sync system design
 └── .github/workflows/
-    ├── sync-nse.yml      # Automated sync workflow
-    └── validate-manifest.yml  # Manifest validation
+    ├── validate-manifest.yml       # Manifest & Scribe module validation
+    ├── ci.yml                      # General CI & Sirius dispatch
+    └── sync-nse.yml                # Upstream Nmap sync workflow (manual dispatch)
 ```
+
+> **Note on `tools/build-manifest/`**: Earlier documentation referenced a Go manifest generator under `tools/build-manifest/`, which does not exist in this repository. Maintain `manifest.json`, `defaults.json`, and `scribe/manifest.json` directly and verify them with `tools/validate-manifests.py`.
 
 ## Auto-Sync System
 
@@ -58,108 +72,100 @@ gh workflow run sync-nse.yml --repo SiriusScan/sirius-nse
 # Navigate to: Actions → Sync NSE Scripts → Run workflow
 ```
 
-## Manifest Format
+## Manifest Formats
 
-The `manifest.json` file provides structured metadata for each NSE script:
-
-```json
-{
-  "name": "sirius-nse",
-  "version": "0.1.0",
-  "description": "NSE scripts for Sirius",
-  "scripts": {
-    "script-key": {
-      "name": "script-name",
-      "path": "scripts/script-name.nse",
-      "protocol": "protocol-name"
-    }
-  }
-}
-```
-
-**See**: [docs/MANIFEST-SPEC.md](docs/MANIFEST-SPEC.md) for complete specification
+1. **`manifest.json`** (NSE catalog, schema unchanged): maps `<filename>.nse` (plus legacy key `"vulners"`) to `{name, path, protocol}`. See [docs/MANIFEST-SPEC.md](docs/MANIFEST-SPEC.md).
+2. **`defaults.json`** (default NSE scripts): declares NSE script names (without `.nse`) that every built-in scan profile runs in addition to its own list:
+   ```json
+   {
+     "schema_version": 1,
+     "nse": {
+       "default_scripts": []
+     }
+   }
+   ```
+3. **`scribe/manifest.json`** (Scribe catalog): declares `sirius`-dialect Lua modules under `scribe/<id>.lua` with SHA-256 digests, capabilities (`http.get`, `http.head`, `tcp.exchange`), severities, CVEs, and optional `target_hints`. See [docs/SCRIBE-MANIFEST-SPEC.md](docs/SCRIBE-MANIFEST-SPEC.md).
 
 ## Usage with Sirius
 
-The Sirius engine consumes `manifest.json` to discover available NSE scripts:
+The Sirius scanner (`app-scanner`) fetches this repository at startup, hourly, and on demand, then loads:
+- `manifest.json` and `defaults.json` for NSE scans
+- `scribe/manifest.json` and `scribe/*.lua` for embedded Scribe module execution
 
-```go
-// In Sirius engine
-manifest := loadManifest("path/to/sirius-nse/manifest.json")
-for key, script := range manifest.Scripts {
-    // Register script for protocol-specific or general scans
-    registerScript(script.Name, script.Path, script.Protocol)
-}
-```
-
-Scripts are executed during Sirius scan operations based on target protocols and scan configurations.
-
-## Contributing Custom Scripts
+## Contributing Custom Scripts & Modules
 
 ### Adding a Custom NSE Script
 
-1. **Create script**: Place your `.nse` file in `scripts/` directory
-
+1. **Create script**: Place your `.nse` file in `scripts/` (e.g., `scripts/custom-vuln-check.nse`).
+2. **Register in `manifest.json`**: Add a `"custom-vuln-check.nse"` entry with `name`, `path`, and `protocol`.
+3. **(Optional) Update `defaults.json`**: Add `"custom-vuln-check"` (without `.nse`) to `nse.default_scripts` only if every built-in scan profile should execute it.
+4. **Validate**:
    ```bash
-   # Example: scripts/custom-vuln-check.nse
+   python3 tools/validate-manifests.py
    ```
-
-2. **Update manifest**: Run manifest builder
-
-   ```bash
-   cd tools/build-manifest
-   go build -o ../../build-manifest .
-   cd ../..
-   ./build-manifest -write
-   ```
-
-3. **Validate**: Check manifest is correct
-
-   ```bash
-   python3 -m json.tool manifest.json
-   ```
-
-4. **Commit and PR**:
+5. **Commit and PR**:
    ```bash
    git add scripts/custom-vuln-check.nse manifest.json
    git commit -m "feat(nse): add custom vulnerability check script"
-   git push origin feature/custom-script
-   # Open PR on GitHub
    ```
+
+### Adding a Scribe Module
+
+1. **Create module**: Place a single `sirius`-dialect Lua file at `scribe/<id>.lua` (at most 1 MiB, regular file).
+2. **Register in `scribe/manifest.json`**: Add its entry under `modules["<id>"]` declaring exact `capabilities` (`http.get`, `http.head`, and/or `tcp.exchange`), `severity`, `cve`, `enabled_by_default`, and `references`.
+3. **Compute SHA-256 and validate**:
+   ```bash
+   python3 tools/validate-manifests.py --fix-hashes --scribe-bin /usr/local/bin/scribe
+   ```
+4. **Test against a local loopback fixture** using the Scribe CLI (see [docs/SCRIBE-MANIFEST-SPEC.md](docs/SCRIBE-MANIFEST-SPEC.md#3-run-against-a-local-loopback-fixture-server)).
 
 ### Script Requirements
 
-- **Valid NSE**: Must be syntactically correct Lua 5.3
-- **Nmap Compatible**: Should follow Nmap NSE conventions
-- **Documented**: Include description and usage comments
-- **Safe**: Avoid destructive operations (follow NSE "safe" category guidelines)
+- **NSE**: Valid Lua 5.3 following Nmap NSE conventions, documented, safe
+- **Scribe**: Valid `sirius`-dialect API v1 Lua (`return { api_version = 1, rule = ..., action = ... }`), passes `scribe --check`, <= 1 MiB
 
-**See**: [Nmap NSE Documentation](https://nmap.org/book/nse.html) for script development
+**See**: [Nmap NSE Documentation](https://nmap.org/book/nse.html) and [docs/SCRIBE-MANIFEST-SPEC.md](docs/SCRIBE-MANIFEST-SPEC.md)
 
 ## Development
 
 ### Local Testing
 
-#### Test Manifest Builder
+#### Validate Manifests and Run Validator Tests
 
 ```bash
-# Dry run (print to stdout)
-go run ./tools/build-manifest -write=false
+# Run validator unit tests
+python3 -m unittest discover -s tools -p 'test_*.py' -v
 
-# Actually write manifest.json
-go run ./tools/build-manifest -write
+# Validate manifest.json, defaults.json, and scribe/manifest.json
+python3 tools/validate-manifests.py
 
-# With custom paths
-go run ./tools/build-manifest \
-  -manifest custom-manifest.json \
-  -scripts custom-scripts/ \
-  -write
+# Update SHA-256 digests in scribe/manifest.json and validate
+python3 tools/validate-manifests.py --fix-hashes
+
+# Also compile/lint every Scribe module with the Scribe CLI
+python3 tools/validate-manifests.py --scribe-bin /usr/local/bin/scribe
+```
+
+#### Lint & Run a Scribe Module Locally
+
+```bash
+# Lint the example selftest module
+/usr/local/bin/scribe --dialect sirius --script scribe/sirius-selftest.lua --check
+
+# Run against a local 127.0.0.1 HTTP fixture (see docs/SCRIBE-MANIFEST-SPEC.md for full fixture script)
+/usr/local/bin/scribe \
+  --dialect sirius \
+  --script scribe/sirius-selftest.lua \
+  --host 127.0.0.1 \
+  --port 18080 \
+  --protocol tcp \
+  --service http
 ```
 
 #### Test Sync Script
 
 ```bash
-# Sync from upstream
+# Sync NSE scripts from upstream Nmap
 ./tools/sync-from-nmap.sh
 
 # With custom upstream
@@ -167,92 +173,41 @@ UPSTREAM_REPO=https://github.com/custom/nmap.git \
   ./tools/sync-from-nmap.sh
 ```
 
-#### Validate Manifest
-
-```bash
-# JSON syntax
-python3 -m json.tool manifest.json > /dev/null && echo "Valid" || echo "Invalid"
-
-# Path existence
-python3 << 'EOF'
-import json, os
-manifest = json.load(open('manifest.json'))
-missing = [k for k, v in manifest['scripts'].items() if not os.path.exists(v['path'])]
-print(f"Missing: {missing}" if missing else "All paths exist")
-EOF
-```
-
-### Building from Source
-
-#### Manifest Builder
-
-```bash
-cd tools/build-manifest
-go build -o build-manifest .
-./build-manifest --help
-```
-
-**Requirements**: Go 1.22+
-
 ## CI/CD Workflows
 
-### Automated Sync (`sync-nse.yml`)
+### Manifest & Scribe Validation (`validate-manifest.yml`)
 
-- **Trigger**: Every 6 hours + manual dispatch
-- **Actions**: Sync scripts, regenerate manifest, create PR
-- **Output**: Pull request with upstream changes
+- **Trigger**: PRs and pushes to `main` touching `manifest.json`, `defaults.json`, `scripts/**`, `scribe/**`, or `tools/**`
+- **Checks**: Runs `tools/test_validate_manifests.py`, installs `github.com/SiriusScan/scribe/cmd/scribe@v1.140.0`, and runs `python3 tools/validate-manifests.py --scribe-bin ...`
 
-### Manifest Validation (`validate-manifest.yml`)
+### General CI (`ci.yml`)
 
-- **Trigger**: PRs modifying manifest/scripts, pushes to main
-- **Checks**: JSON syntax, path existence, entry structure
-- **Output**: Pass/fail status blocking merge
+- **Trigger**: PRs and pushes to `main`
+- **Checks**: Runs `python3 tools/validate-manifests.py`, advisory `luacheck` over `scripts/`, and notifies `SiriusScan/Sirius` via `repository_dispatch` on push to `main`
 
-### Existing Validation (`ci.yml`)
+### Upstream Sync (`sync-nse.yml`)
 
-- **Trigger**: PRs and pushes to main
-- **Checks**: Lua linting with luacheck, manifest schema validation
-- **Integration**: Notifies main Sirius repo on changes
+- **Trigger**: Manual `workflow_dispatch` (scheduled cron is paused because `tools/build-manifest/` is not present in this repository)
 
 ## Documentation
 
-- **[MANIFEST-SPEC.md](docs/MANIFEST-SPEC.md)**: Complete manifest.json specification
+- **[MANIFEST-SPEC.md](docs/MANIFEST-SPEC.md)**: `manifest.json` and `defaults.json` specification
+- **[SCRIBE-MANIFEST-SPEC.md](docs/SCRIBE-MANIFEST-SPEC.md)**: `scribe/manifest.json`, module contract, Sirius result surfacing, and CLI testing
 - **[SYNC-DESIGN.md](docs/SYNC-DESIGN.md)**: Auto-sync system architecture and operations
 - **[Project Plan](documentation/nse-auto-sync-plan.md)**: Development sprint plan and milestones
 
 ## Troubleshooting
 
-### Manifest out of sync with scripts/
+### Manifest or Scribe hash validation errors
 
 ```bash
-# Regenerate manifest
-go run ./tools/build-manifest -write
+# Recompute Scribe SHA-256 hashes and re-validate all manifests
+python3 tools/validate-manifests.py --fix-hashes --scribe-bin /usr/local/bin/scribe
 ```
 
 ### Sync workflow fails
 
-```bash
-# Check workflow logs
-gh run list --workflow=sync-nse.yml
-gh run view <run-id> --log
-
-# Test sync locally
-./tools/sync-from-nmap.sh
-```
-
-### Validation errors
-
-```bash
-# Run validation locally
-python3 << 'EOF'
-import json
-manifest = json.load(open('manifest.json'))
-# Check structure
-assert 'scripts' in manifest
-assert isinstance(manifest['scripts'], dict)
-print(f"Valid manifest with {len(manifest['scripts'])} scripts")
-EOF
-```
+`tools/build-manifest/` is not present in this repository. To sync upstream NSE scripts locally, run `./tools/sync-from-nmap.sh`, update `manifest.json`, and run `python3 tools/validate-manifests.py`.
 
 ## Links
 
@@ -358,7 +313,7 @@ This section outlines planned enhancements and potential future developments for
 
 #### Code Quality
 
-- **Go Module Migration**: Full Go modules support for build-manifest
+- **Manifest Generator**: Implement or replace the missing `tools/build-manifest` generator if automated NSE manifest regeneration is desired
 - **Test Coverage**: Comprehensive unit and integration tests
 - **Documentation**: Enhanced inline code documentation
 - **Error Handling**: Robust error handling and recovery

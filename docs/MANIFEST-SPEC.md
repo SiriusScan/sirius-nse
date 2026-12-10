@@ -2,7 +2,12 @@
 
 ## Overview
 
-The `manifest.json` file serves as the central registry for all NSE (Nmap Scripting Engine) scripts available in the sirius-nse repository. This file is consumed by the Sirius vulnerability scanner to discover and execute NSE scripts during scan operations.
+The `manifest.json` file serves as the central registry for all NSE (Nmap Scripting Engine) scripts available in the `sirius-nse` repository. Alongside `manifest.json`, this repository also carries:
+
+- **`defaults.json`**: NSE scripts that every built-in Sirius scan profile runs in addition to its own configured list (see [Default NSE Scripts (`defaults.json`)](#default-nse-scripts-defaultsjson) below).
+- **`scribe/manifest.json` and `scribe/*.lua`**: Scribe (`sirius`-dialect) Lua scan modules consumed by the embedded Scribe runtime in `app-scanner`. See [docs/SCRIBE-MANIFEST-SPEC.md](SCRIBE-MANIFEST-SPEC.md) for the Scribe channel specification.
+
+All three manifests are validated together by `tools/validate-manifests.py`.
 
 ## File Location
 
@@ -104,7 +109,7 @@ The `protocol` field is automatically inferred from the script filename prefix:
 | `ldap-*` | `ldap` | `ldap-search.nse` |
 | *(no match)* | `*` | `vulners.nse` (protocol-agnostic) |
 
-**Full list** of recognized prefixes available in `tools/build-manifest/main.go::inferProtocol()`
+**Note**: When adding a script manually, pick the matching protocol prefix above or `"*"` if protocol-agnostic.
 
 ### Protocol Value `*`
 
@@ -113,57 +118,56 @@ Scripts with protocol value `"*"` are:
 - General-purpose utilities
 - Scripts without recognized protocol prefix
 
-## Manifest Generation
+## Default NSE Scripts (`defaults.json`)
 
-The manifest is **automatically generated** by `tools/build-manifest`:
+- **Path**: `defaults.json` (repository root)
+- **Format**: UTF-8 JSON, 2-space indentation
 
-```bash
-go run ./tools/build-manifest \
-  -manifest manifest.json \
-  -scripts scripts \
-  -write
+```json
+{
+  "schema_version": 1,
+  "nse": {
+    "default_scripts": [
+      "example-script-name"
+    ]
+  }
+}
 ```
 
-### Generation Process
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `schema_version` | integer | Yes | Must be `1` |
+| `nse.default_scripts` | array of strings | Yes | Script names **without** the `.nse` extension; each name `<name>` must correspond to an existing `scripts/<name>.nse` file. Every built-in Sirius scan profile runs these scripts in addition to its own script list. |
 
-1. **Load existing manifest** (if present)
-2. **Discover all *.nse files** in `scripts/` directory
-3. **Preserve existing keys** for scripts with known entries
-4. **Generate new keys** for newly discovered scripts
-5. **Infer protocols** from filename prefixes
-6. **Write deterministic output** (alphabetically sorted keys)
+## Manifest Maintenance
 
-### Key Preservation Logic
-
-```
-FOR each discovered script:
-  IF manifest has existing entry pointing to this path:
-    PRESERVE that key exactly
-    UPDATE fields if needed (name, protocol)
-  ELSE:
-    CREATE new key as "{filename}.nse"
-    GENERATE ScriptEntry with inferred values
-```
-
-This ensures backward compatibility while automatically incorporating new scripts.
+> **Note**: Earlier documentation referenced a Go generator at `tools/build-manifest/`, which is not present in this repository. Only `tools/sync-from-nmap.sh` (upstream script sync) and `tools/validate-manifests.py` (validation and Scribe SHA-256 hash updates) exist under `tools/`. Maintain `manifest.json` directly and verify changes with `tools/validate-manifests.py`.
 
 ## Validation
 
-Manifest validation is performed by `.github/workflows/validate-manifest.yml`:
+Manifest validation is performed by `tools/validate-manifests.py` (Python 3 standard library only) and enforced in `.github/workflows/validate-manifest.yml`:
+
+```bash
+python3 tools/validate-manifests.py
+python3 tools/validate-manifests.py --scribe-bin /usr/local/bin/scribe
+```
 
 ### Validation Checks
 
-1. **JSON Syntax**: File must be valid JSON
-2. **Required Fields**: All root fields present (`name`, `version`, `description`, `scripts`)
-3. **Scripts Structure**: `scripts` must be an object/dict
-4. **Path Existence**: All `path` values must point to existing files
-5. **Entry Structure**: All entries have required fields (`name`, `path`, `protocol`)
-6. **Path Extensions**: All paths end with `.nse`
-7. **No Duplicates**: No two entries share the same `path`
+1. **`manifest.json`**:
+   - Valid JSON with no duplicate keys
+   - Required root fields present (`name`, `version`, `description`, `scripts`)
+   - Every entry has `name`, `path`, and `protocol`
+   - Every `path` stays under `scripts/`, ends with `.nse`, points to an existing non-symlink file, and has no duplicates
+   - Entry key equals the path basename (preserving the legacy `"vulners"` → `scripts/vulners.nse` key)
+2. **`defaults.json`**:
+   - Valid JSON with `schema_version: 1` and `nse.default_scripts` list
+   - No `.nse` suffixes, no duplicates, and every entry has a corresponding `scripts/<name>.nse` file
+3. **`scribe/manifest.json`**:
+   - Full schema, path containment, symlink, 1 MiB size limit, SHA-256 integrity, allowed severities/capabilities, bidirectional `scribe/*.lua` completeness, and optional `scribe --check` linting (see [docs/SCRIBE-MANIFEST-SPEC.md](SCRIBE-MANIFEST-SPEC.md))
 
 Validation runs automatically on:
-- All pull requests modifying `manifest.json` or `scripts/`
-- Pushes to `main` branch
+- Pull requests and pushes to `main` touching `manifest.json`, `defaults.json`, `scripts/**`, `scribe/**`, or `tools/**`
 
 ## Examples
 
@@ -204,8 +208,7 @@ Validation runs automatically on:
 To add a custom NSE script:
 
 1. Place script in `scripts/` directory: `scripts/my-custom-check.nse`
-2. Run manifest builder: `go run ./tools/build-manifest -write`
-3. New entry automatically created:
+2. Add an entry to `manifest.json` (keyed by `<filename>.nse`):
    ```json
    "my-custom-check.nse": {
      "name": "my-custom-check",
@@ -213,38 +216,28 @@ To add a custom NSE script:
      "protocol": "*"
    }
    ```
-4. Commit both script and manifest: `git add scripts/my-custom-check.nse manifest.json`
+3. (Optional) If the script should run in every built-in scan profile, add `"my-custom-check"` (without `.nse`) to `defaults.json`.
+4. Validate with `python3 tools/validate-manifests.py`.
+5. Commit script and manifest updates: `git add scripts/my-custom-check.nse manifest.json`
 
 ## Maintenance
 
 ### Manual Manifest Edits
 
-**Not recommended**. The manifest should be managed by automation.
-
-If manual edits are required:
-1. Edit `manifest.json` directly
-2. Run validation: `python3` (inline validation script from workflow)
-3. Run manifest builder to normalize: `go run ./tools/build-manifest -write`
-4. Review diff carefully before committing
+1. Edit `manifest.json` (and `defaults.json` if applicable) directly
+2. Run validation: `python3 tools/validate-manifests.py`
+3. Review diff carefully before committing
 
 ### Troubleshooting
 
-**Missing scripts in manifest**:
+**Validate all manifests and find missing/duplicate entries**:
 ```bash
-# Regenerate manifest from current scripts/
-go run ./tools/build-manifest -write
+python3 tools/validate-manifests.py
 ```
 
-**Duplicate keys**:
+**Recompute Scribe module SHA-256 hashes**:
 ```bash
-# Check for duplicates
-python3 -c "import json; m=json.load(open('manifest.json')); paths={}; [print(f'Duplicate: {k} and {paths[v[\"path\"]]}') for k,v in m['scripts'].items() if v['path'] in paths or paths.update({v['path']:k})]"
-```
-
-**Invalid JSON**:
-```bash
-# Validate JSON syntax
-python3 -m json.tool manifest.json > /dev/null && echo "Valid JSON" || echo "Invalid JSON"
+python3 tools/validate-manifests.py --fix-hashes
 ```
 
 ## Future Enhancements
