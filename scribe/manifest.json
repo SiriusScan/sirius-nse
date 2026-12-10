@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "name": "sirius-scribe",
+  "version": "0.1.0",
+  "modules": {
+    "sirius-selftest": {
+      "id": "sirius-selftest",
+      "path": "scribe/sirius-selftest.lua",
+      "sha256": "7ce491c28d6ab19aa15dfc20068bfa5faa9946e90cac3c57e460c75a23a7faeb",
+      "dialect": "sirius",
+      "min_api_version": 1,
+      "title": "Sirius Scribe Channel Selftest",
+      "description": "Harmless example Scribe module that issues a single GET / request and emits an informational finding only when the x-sirius-selftest response header is present.",
+      "cve": [],
+      "severity": "info",
+      "capabilities": [
+        "http.get"
+      ],
+      "enabled_by_default": false,
+      "references": [
+        "https://github.com/SiriusScan/sirius-nse/blob/main/docs/SCRIBE-MANIFEST-SPEC.md"
+      ],
+      "target_hints": {
+        "protocols": [
+          "tcp"
+        ],
+        "ports": [
+          80,
+          443,
+          8080,
+          8443
+        ],
+        "services": [
+          "http",
+          "https",
+          "http-alt",
+          "https-alt",
+          "ssl/http",
+          "http-proxy"
+        ]
+      }
+    }
+  }
+}
