@@ -48,7 +48,7 @@ scribe/<id>.lua        Scribe modules (<= 1 MiB, regular files, no symlinks)
   "sirius-selftest": {
     "id": "sirius-selftest",
     "path": "scribe/sirius-selftest.lua",
-    "sha256": "7ce491c28d6ab19aa15dfc20068bfa5faa9946e90cac3c57e460c75a23a7faeb",
+    "sha256": "45e768e1c31193b4c1b1eccf533ca44e706f22845bf79df56f5ebace53948c05",
     "dialect": "sirius",
     "min_api_version": 1,
     "title": "Sirius Scribe Channel Selftest",

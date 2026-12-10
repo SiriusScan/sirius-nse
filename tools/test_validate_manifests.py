@@ -290,6 +290,9 @@ class TestValidateManifests(unittest.TestCase):
             "bad/slash",
             "has space",
             "x" * 65,
+            "confidence.stack.score\n",
+            "score\n",
+            "confidence.\nscore",
         ]:
             with self.subTest(path=bad_path):
                 self._set_review({"path": bad_path})
@@ -307,18 +310,153 @@ class TestValidateManifests(unittest.TestCase):
                 _, errors = vm.validate_all(self.root)
                 self.assertTrue(any("review.min" in e for e in errors), errors)
 
-        # Non-finite floats (NaN, Infinity, -Infinity) both directly and via raw JSON
+        # Direct non-finite floats (NaN, Infinity, -Infinity) rejected by _validate_review
         for non_finite in [float("nan"), float("inf"), float("-inf")]:
             with self.subTest(min=non_finite):
                 errs = vm._validate_review("m", {"path": "confidence.stack.score", "min": non_finite})
                 self.assertTrue(any("review.min" in e for e in errs), errs)
 
+    def test_json_rejects_non_standard_constants(self) -> None:
         sm_path = self.root / "scribe" / "manifest.json"
-        raw = sm_path.read_text(encoding="utf-8")
-        raw = raw.replace('"min": {"v": 2}', '"min": NaN')
-        sm_path.write_text(raw, encoding="utf-8")
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                self._set_review({"path": "confidence.stack.score", "min": 1})
+                raw = sm_path.read_text(encoding="utf-8").replace('"min": 1', f'"min": {constant}')
+                sm_path.write_text(raw, encoding="utf-8")
+
+                with self.assertRaises(ValueError):
+                    vm.load_json_strict(sm_path)
+
+                _, errors = vm.validate_all(self.root)
+                self.assertTrue(
+                    any("failed to parse JSON" in e and constant in e for e in errors),
+                    errors,
+                )
+
+    def test_scribe_rejects_trailing_newlines_in_regex_fields(self) -> None:
+        sm_path = self.root / "scribe" / "manifest.json"
+        base = json.loads(sm_path.read_text(encoding="utf-8"))
+
+        # Trailing newline in version
+        bad_ver = json.loads(json.dumps(base))
+        bad_ver["version"] = "0.1.0\n"
+        _write_json(sm_path, bad_ver)
         _, errors = vm.validate_all(self.root)
-        self.assertTrue(any("review.min" in e for e in errors), errors)
+        self.assertTrue(any("'version'" in e for e in errors), errors)
+
+        # Trailing newline in cve
+        bad_cve = json.loads(json.dumps(base))
+        bad_cve["modules"]["example-check"]["cve"] = ["CVE-2099-0001\n"]
+        _write_json(sm_path, bad_cve)
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("invalid CVE identifier" in e for e in errors), errors)
+
+        # Trailing newline in sha256
+        bad_sha = json.loads(json.dumps(base))
+        bad_sha["modules"]["example-check"]["sha256"] += "\n"
+        _write_json(sm_path, bad_sha)
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("'sha256'" in e for e in errors), errors)
+
+        # Trailing newline in module id
+        bad_id = json.loads(json.dumps(base))
+        entry = bad_id["modules"].pop("example-check")
+        entry["id"] = "example-check\n"
+        bad_id["modules"]["example-check\n"] = entry
+        _write_json(sm_path, bad_id)
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("module id" in e for e in errors), errors)
+
+    def _set_lua_and_caps(self, lua_source: str, capabilities: list[str]) -> None:
+        lua_path = self.root / "scribe" / "example-check.lua"
+        lua_path.write_text(lua_source, encoding="utf-8")
+        digest = hashlib.sha256(lua_path.read_bytes()).hexdigest()
+        sm_path = self.root / "scribe" / "manifest.json"
+        sm = json.loads(sm_path.read_text(encoding="utf-8"))
+        sm["modules"]["example-check"]["sha256"] = digest
+        sm["modules"]["example-check"]["capabilities"] = capabilities
+        _write_json(sm_path, sm)
+
+    def test_scribe_static_lint_rejects_undeclared_direct_sirius_call(self) -> None:
+        lua = """return {
+  api_version = 1,
+  rule = function(target) return target.protocol == "tcp" end,
+  action = function()
+    local r1 = sirius.call("http.get", "/")
+    local r2 = sirius.call('http.head', '/health')
+    return { verdict = "unknown", data = { s1 = r1.status, s2 = r2.status }, findings = {} }
+  end,
+}
+"""
+        self._set_lua_and_caps(lua, ["http.get"])
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(
+            any("invokes capability 'http.head' which is not declared" in e for e in errors),
+            errors,
+        )
+
+        # Declaring both capabilities passes
+        self._set_lua_and_caps(lua, ["http.get", "http.head"])
+        _, errors = vm.validate_all(self.root)
+        self.assertEqual(errors, [])
+
+    def test_scribe_static_lint_rejects_undeclared_pcall_sirius_call(self) -> None:
+        lua = """return {
+  api_version = 1,
+  rule = function(target) return target.protocol == "tcp" end,
+  action = function()
+    local ok, resp = pcall(sirius.call, "tcp.exchange", { payload = "PING\\r\\n" })
+    return { verdict = "unknown", data = { ok = ok, resp = resp }, findings = {} }
+  end,
+}
+"""
+        self._set_lua_and_caps(lua, ["http.get"])
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(
+            any("invokes capability 'tcp.exchange' which is not declared" in e for e in errors),
+            errors,
+        )
+
+        # Declaring tcp.exchange passes
+        self._set_lua_and_caps(lua, ["http.get", "tcp.exchange"])
+        _, errors = vm.validate_all(self.root)
+        self.assertEqual(errors, [])
+
+    def test_scribe_static_lint_ignores_commented_out_and_string_calls(self) -> None:
+        lua = """-- sirius.call("tcp.exchange", {})
+-- pcall(sirius.call, "http.head", "/")
+--[[
+  sirius.call("tcp.exchange", {})
+  pcall(sirius.call, "http.head", "/")
+]]
+--[=[
+  --[[ nested comment marker ]]
+  sirius.call("tcp.exchange", {})
+  pcall(sirius.call, "http.head", "/")
+]=]
+return {
+  api_version = 1,
+  rule = function(target) return target.protocol == "tcp" end,
+  action = function()
+    local note = 'example: sirius.call("tcp.exchange", {}) and pcall(sirius.call, "http.head", "/")'
+    local fake_comment = "--[[ not a comment"
+    local r = sirius.call("http.get", "/")
+    local close_marker = "]]"
+    return { verdict = "unknown", data = { note = note, fake = fake_comment, close = close_marker, status = r.status }, findings = {} }
+  end,
+}
+"""
+        self._set_lua_and_caps(lua, ["http.get"])
+        _, errors = vm.validate_all(self.root)
+        self.assertEqual(errors, [])
+
+        # Confirm comment-like text inside string literal did NOT hide the real sirius.call("http.get", "/")
+        self._set_lua_and_caps(lua, [])
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(
+            any("invokes capability 'http.get' which is not declared" in e for e in errors),
+            errors,
+        )
 
 
 if __name__ == "__main__":

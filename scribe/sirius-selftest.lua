@@ -27,9 +27,16 @@ return {
       return false
     end
 
+    if type(target.state) == "string" and string.lower(target.state) == "closed" then
+      return false
+    end
+
     local service = target.service
-    if type(service) == "string" and service ~= "" then
-      return WEB_SERVICES[string.lower(service)] == true
+    if type(service) == "string" then
+      local normalized = string.lower(service)
+      if normalized ~= "" and normalized ~= "unknown" then
+        return WEB_SERVICES[normalized] == true
+      end
     end
 
     return WEB_PORTS[target.port] == true

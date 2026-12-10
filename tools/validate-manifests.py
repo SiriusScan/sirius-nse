@@ -25,11 +25,11 @@ from typing import Any
 MAX_SCRIBE_MODULE_BYTES = 1024 * 1024  # 1 MiB
 MAX_REVIEW_PATH_SEGMENTS = 8
 
-SCRIBE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
-SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
-CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
-REVIEW_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+SCRIBE_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,127}\Z")
+SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+SEMVER_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
+CVE_RE = re.compile(r"\ACVE-[0-9]{4}-[0-9]{4,}\Z")
+REVIEW_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_]{1,64}\Z")
 
 ALLOWED_SEVERITIES = frozenset({"info", "low", "medium", "high", "critical"})
 ALLOWED_CAPABILITIES = frozenset({"http.get", "http.head", "tcp.exchange"})
@@ -64,6 +64,10 @@ class DuplicateKeyError(ValueError):
     """Raised when a JSON object contains duplicate keys."""
 
 
+class InvalidJSONConstantError(ValueError):
+    """Raised when a JSON document contains non-standard constants (NaN, Infinity, -Infinity)."""
+
+
 def _is_int(value: Any) -> bool:
     """Return True if value is an int and not a bool."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -78,9 +82,242 @@ def _no_duplicate_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def _reject_json_constant(constant: str) -> Any:
+    raise InvalidJSONConstantError(f"invalid JSON constant: {constant}")
+
+
 def load_json_strict(path: Path) -> Any:
     with path.open("r", encoding="utf-8") as fh:
-        return json.load(fh, object_pairs_hook=_no_duplicate_pairs_hook)
+        return json.load(
+            fh,
+            object_pairs_hook=_no_duplicate_pairs_hook,
+            parse_constant=_reject_json_constant,
+        )
+
+
+_LUA_SIMPLE_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    '"': '"',
+    "'": "'",
+}
+
+
+def _match_lua_long_bracket(src: str, pos: int) -> tuple[int, int] | None:
+    """If src[pos:] starts a Lua long bracket [=*[ , return (level, content_start)."""
+    n = len(src)
+    if pos >= n or src[pos] != "[":
+        return None
+    i = pos + 1
+    while i < n and src[i] == "=":
+        i += 1
+    if i < n and src[i] == "[":
+        return (i - pos - 1, i + 1)
+    return None
+
+
+def _read_lua_short_string(src: str, pos: int) -> tuple[str, int]:
+    """Read a Lua short string literal starting at quote src[pos]. Returns (value, next_pos)."""
+    quote = src[pos]
+    pos += 1
+    n = len(src)
+    chars: list[str] = []
+    while pos < n:
+        ch = src[pos]
+        if ch == quote:
+            return "".join(chars), pos + 1
+        if ch in ("\n", "\r"):
+            return "".join(chars), pos
+        if ch == "\\":
+            pos += 1
+            if pos >= n:
+                break
+            esc = src[pos]
+            if esc in _LUA_SIMPLE_ESCAPES:
+                chars.append(_LUA_SIMPLE_ESCAPES[esc])
+                pos += 1
+            elif esc == "\n":
+                chars.append("\n")
+                pos += 1
+            elif esc == "\r":
+                chars.append("\n")
+                pos += 2 if pos + 1 < n and src[pos + 1] == "\n" else 1
+            elif esc == "z":
+                pos += 1
+                while pos < n and src[pos] in " \t\r\n\f\v":
+                    pos += 1
+            elif esc == "x" and pos + 2 < n:
+                hex_part = src[pos + 1 : pos + 3]
+                try:
+                    chars.append(chr(int(hex_part, 16)))
+                    pos += 3
+                except ValueError:
+                    chars.append(esc)
+                    pos += 1
+            elif esc == "u" and pos + 1 < n and src[pos + 1] == "{":
+                close = src.find("}", pos + 2)
+                if close != -1:
+                    try:
+                        cp = int(src[pos + 2 : close], 16)
+                        if 0 <= cp <= 0x10FFFF:
+                            chars.append(chr(cp))
+                            pos = close + 1
+                            continue
+                    except ValueError:
+                        pass
+                chars.append(esc)
+                pos += 1
+            elif esc.isdigit():
+                end = pos
+                while end < n and end - pos < 3 and src[end].isdigit():
+                    end += 1
+                val = int(src[pos:end], 10)
+                if 0 <= val <= 255:
+                    chars.append(chr(val))
+                pos = end
+            else:
+                chars.append(esc)
+                pos += 1
+            continue
+        chars.append(ch)
+        pos += 1
+    return "".join(chars), pos
+
+
+def _tokenize_lua(src: str) -> list[tuple[str, str]]:
+    """Lex Lua source into (kind, value) tokens, stripping line and block comments."""
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n = len(src)
+
+    while pos < n:
+        ch = src[pos]
+
+        if ch in " \t\r\n\f\v":
+            pos += 1
+            continue
+
+        # Strip Lua line (--...) and long block (--[[...]] / --[=[...]=]) comments
+        if ch == "-" and pos + 1 < n and src[pos + 1] == "-":
+            lb = _match_lua_long_bracket(src, pos + 2)
+            if lb is not None:
+                level, content_start = lb
+                closing = "]" + "=" * level + "]"
+                end = src.find(closing, content_start)
+                pos = n if end == -1 else end + len(closing)
+            else:
+                nl = src.find("\n", pos + 2)
+                pos = n if nl == -1 else nl + 1
+            continue
+
+        # Long bracket string [=*[ ... ]=*]
+        if ch == "[":
+            lb = _match_lua_long_bracket(src, pos)
+            if lb is not None:
+                level, content_start = lb
+                closing = "]" + "=" * level + "]"
+                end = src.find(closing, content_start)
+                raw = src[content_start:] if end == -1 else src[content_start:end]
+                if raw.startswith("\r\n"):
+                    raw = raw[2:]
+                elif raw.startswith("\n"):
+                    raw = raw[1:]
+                tokens.append(("STRING", raw))
+                pos = n if end == -1 else end + len(closing)
+                continue
+
+        # Short string literal
+        if ch in ('"', "'"):
+            val, pos = _read_lua_short_string(src, pos)
+            tokens.append(("STRING", val))
+            continue
+
+        # Identifier
+        if ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_":
+            start = pos
+            pos += 1
+            while pos < n and (
+                ("a" <= src[pos] <= "z")
+                or ("A" <= src[pos] <= "Z")
+                or ("0" <= src[pos] <= "9")
+                or src[pos] == "_"
+            ):
+                pos += 1
+            tokens.append(("IDENT", src[start:pos]))
+            continue
+
+        # Multi-dot punctuation (concatenation / varargs)
+        if ch == "." and pos + 1 < n and src[pos + 1] == ".":
+            if pos + 2 < n and src[pos + 2] == ".":
+                tokens.append(("PUNCT", "..."))
+                pos += 3
+            else:
+                tokens.append(("PUNCT", ".."))
+                pos += 2
+            continue
+
+        if ch in "(),.:;":
+            tokens.append(("PUNCT", ch))
+            pos += 1
+            continue
+
+        tokens.append(("OTHER", ch))
+        pos += 1
+
+    return tokens
+
+
+def extract_lua_capabilities(src: str) -> set[str]:
+    """Return statically resolvable capability names passed to sirius.call or pcall(sirius.call, ...)."""
+    tokens = _tokenize_lua(src)
+    caps: set[str] = set()
+    m = len(tokens)
+
+    for i in range(m):
+        tok = tokens[i]
+        prev = tokens[i - 1] if i > 0 else None
+
+        # Direct call: sirius.call("<cap>", ...) or sirius.call "<cap>"
+        if (
+            tok == ("IDENT", "sirius")
+            and prev not in (("PUNCT", "."), ("PUNCT", ":"))
+            and i + 3 < m
+            and tokens[i + 1] == ("PUNCT", ".")
+            and tokens[i + 2] == ("IDENT", "call")
+        ):
+            if (
+                tokens[i + 3] == ("PUNCT", "(")
+                and i + 5 < m
+                and tokens[i + 4][0] == "STRING"
+                and tokens[i + 5] in (("PUNCT", ","), ("PUNCT", ")"))
+            ):
+                caps.add(tokens[i + 4][1])
+            elif tokens[i + 3][0] == "STRING":
+                caps.add(tokens[i + 3][1])
+            continue
+
+        # Protected call: pcall(sirius.call, "<cap>", ...)
+        if (
+            tok == ("IDENT", "pcall")
+            and prev not in (("PUNCT", "."), ("PUNCT", ":"))
+            and i + 7 < m
+            and tokens[i + 1] == ("PUNCT", "(")
+            and tokens[i + 2] == ("IDENT", "sirius")
+            and tokens[i + 3] == ("PUNCT", ".")
+            and tokens[i + 4] == ("IDENT", "call")
+            and tokens[i + 5] == ("PUNCT", ",")
+            and tokens[i + 6][0] == "STRING"
+            and tokens[i + 7] in (("PUNCT", ","), ("PUNCT", ")"))
+        ):
+            caps.add(tokens[i + 6][1])
+
+    return caps
 
 
 def sha256_file(path: Path) -> str:
@@ -132,7 +369,7 @@ def validate_nse_manifest(repo_root: Path) -> list[str]:
 
     try:
         data = load_json_strict(manifest_path)
-    except (json.JSONDecodeError, DuplicateKeyError, OSError) as exc:
+    except (json.JSONDecodeError, DuplicateKeyError, InvalidJSONConstantError, OSError) as exc:
         return [f"manifest.json: failed to parse JSON: {exc}"]
 
     if not isinstance(data, dict):
@@ -221,7 +458,7 @@ def validate_defaults(repo_root: Path) -> list[str]:
 
     try:
         data = load_json_strict(defaults_path)
-    except (json.JSONDecodeError, DuplicateKeyError, OSError) as exc:
+    except (json.JSONDecodeError, DuplicateKeyError, InvalidJSONConstantError, OSError) as exc:
         return [f"defaults.json: failed to parse JSON: {exc}"]
 
     if not isinstance(data, dict):
@@ -290,7 +527,7 @@ def fix_scribe_hashes(repo_root: Path) -> tuple[list[str], list[str]]:
 
     try:
         data = load_json_strict(manifest_path)
-    except (json.JSONDecodeError, DuplicateKeyError, OSError) as exc:
+    except (json.JSONDecodeError, DuplicateKeyError, InvalidJSONConstantError, OSError) as exc:
         return [], [f"scribe/manifest.json: failed to parse JSON: {exc}"]
 
     if not isinstance(data, dict) or not isinstance(data.get("modules"), dict):
@@ -375,7 +612,7 @@ def _validate_review(prefix: str, review: Any) -> list[str]:
                     f"{prefix}.review.path: has {len(segments)} segments, exceeding maximum of {MAX_REVIEW_PATH_SEGMENTS}"
                 )
             for idx, seg in enumerate(segments):
-                if not REVIEW_SEGMENT_RE.match(seg):
+                if not REVIEW_SEGMENT_RE.fullmatch(seg):
                     errors.append(
                         f"{prefix}.review.path: segment {idx} ({seg!r}) must match ^[A-Za-z0-9_]{{1,64}}$"
                     )
@@ -410,7 +647,7 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
 
     try:
         data = load_json_strict(manifest_path)
-    except (json.JSONDecodeError, DuplicateKeyError, OSError) as exc:
+    except (json.JSONDecodeError, DuplicateKeyError, InvalidJSONConstantError, OSError) as exc:
         return errors + [f"scribe/manifest.json: failed to parse JSON: {exc}"]
 
     if not isinstance(data, dict):
@@ -427,7 +664,7 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
         errors.append("scribe/manifest.json: 'name' must be 'sirius-scribe'")
 
     version = data.get("version")
-    if not isinstance(version, str) or not SEMVER_RE.match(version):
+    if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
         errors.append(f"scribe/manifest.json: 'version' must be a semantic version string (x.y.z), got {version!r}")
 
     modules = data.get("modules")
@@ -451,7 +688,7 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
         mod_id = entry.get("id")
         if not isinstance(mod_id, str) or mod_id != key:
             errors.append(f"{prefix}: 'id' ({mod_id!r}) must equal module key {key!r}")
-        if not isinstance(key, str) or not SCRIBE_ID_RE.match(key):
+        if not isinstance(key, str) or not SCRIBE_ID_RE.fullmatch(key):
             errors.append(
                 f"{prefix}: module id {key!r} must match ^[a-z0-9][a-z0-9._-]{{0,127}}$"
             )
@@ -487,7 +724,7 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
                         file_ok = True
 
         sha = entry.get("sha256")
-        if not isinstance(sha, str) or not SHA256_HEX_RE.match(sha):
+        if not isinstance(sha, str) or not SHA256_HEX_RE.fullmatch(sha):
             errors.append(f"{prefix}: 'sha256' must be a 64-character lowercase hex string")
         elif file_ok and full_path is not None:
             actual_sha = sha256_file(full_path)
@@ -514,7 +751,7 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
         else:
             seen_cves: set[str] = set()
             for idx, item in enumerate(cve):
-                if not isinstance(item, str) or not CVE_RE.match(item):
+                if not isinstance(item, str) or not CVE_RE.fullmatch(item):
                     errors.append(f"{prefix}.cve[{idx}]: invalid CVE identifier {item!r}")
                 elif item in seen_cves:
                     errors.append(f"{prefix}.cve[{idx}]: duplicate CVE identifier {item!r}")
@@ -528,11 +765,15 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
             )
 
         caps = entry.get("capabilities")
+        declared_caps: set[str] | None = None
         if not isinstance(caps, list):
             errors.append(f"{prefix}: 'capabilities' must be a list of capability names")
         else:
             seen_caps: set[str] = set()
+            declared_caps = set()
             for idx, cap in enumerate(caps):
+                if isinstance(cap, str):
+                    declared_caps.add(cap)
                 if not isinstance(cap, str) or cap not in ALLOWED_CAPABILITIES:
                     errors.append(
                         f"{prefix}.capabilities[{idx}]: capability {cap!r} is not allowed (allowed: {sorted(ALLOWED_CAPABILITIES)})"
@@ -557,6 +798,17 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
 
         if file_ok and full_path is not None:
             valid_modules_for_check.append((key, full_path))
+            if declared_caps is not None:
+                try:
+                    lua_src = full_path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    errors.append(f"{prefix}: failed to read {rel_path} as UTF-8: {exc}")
+                else:
+                    invoked_caps = extract_lua_capabilities(lua_src)
+                    for cap in sorted(invoked_caps - declared_caps):
+                        errors.append(
+                            f"{prefix}: {rel_path} invokes capability {cap!r} which is not declared in 'capabilities'"
+                        )
 
     # Ensure every scribe/*.lua file on disk is listed in scribe/manifest.json (and no symlinks)
     for child in sorted(scribe_dir.iterdir()):
