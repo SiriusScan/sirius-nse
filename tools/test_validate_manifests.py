@@ -245,6 +245,81 @@ class TestValidateManifests(unittest.TestCase):
         rc_fail = vm.main(["--repo-root", str(self.root)])
         self.assertEqual(rc_fail, 1)
 
+    def _set_review(self, review_value: object) -> None:
+        sm_path = self.root / "scribe" / "manifest.json"
+        sm = json.loads(sm_path.read_text(encoding="utf-8"))
+        sm["modules"]["example-check"]["review"] = review_value
+        _write_json(sm_path, sm)
+
+    def test_scribe_review_valid_cases(self) -> None:
+        for valid_review in [
+            {"path": "confidence.stack.score", "min": 2},
+            {"path": "score", "min": 0.5},
+            {"path": "a.b.c.d.e.f.g.h", "min": -1},
+            {"path": "signals.patch_review_candidate"},
+            {"path": "A_1." + "x" * 64},
+        ]:
+            with self.subTest(review=valid_review):
+                self._set_review(valid_review)
+                _, errors = vm.validate_all(self.root)
+                self.assertEqual(errors, [])
+
+    def test_scribe_review_rejects_wrong_type_and_extra_keys(self) -> None:
+        for bad in ["confidence.stack.score", ["a"], True, None, 1]:
+            with self.subTest(review=bad):
+                self._set_review(bad)
+                _, errors = vm.validate_all(self.root)
+                self.assertTrue(any("review: must be a JSON object" in e for e in errors), errors)
+
+        self._set_review({"path": "confidence.stack.score", "min": 2, "extra": 1})
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("review: unexpected keys" in e for e in errors), errors)
+
+    def test_scribe_review_rejects_bad_paths(self) -> None:
+        self._set_review({"min": 2})
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("missing required field 'path'" in e for e in errors), errors)
+
+        for bad_path in [
+            "",
+            123,
+            ".leading",
+            "trailing.",
+            "a..b",
+            "bad-dash.score",
+            "bad/slash",
+            "has space",
+            "x" * 65,
+        ]:
+            with self.subTest(path=bad_path):
+                self._set_review({"path": bad_path})
+                _, errors = vm.validate_all(self.root)
+                self.assertTrue(any("review.path" in e for e in errors), errors)
+
+        self._set_review({"path": "a.b.c.d.e.f.g.h.i", "min": 1})
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("exceeding maximum of 8" in e for e in errors), errors)
+
+    def test_scribe_review_rejects_invalid_min(self) -> None:
+        for bad_min in [True, False, "2", None, [2], {"v": 2}]:
+            with self.subTest(min=bad_min):
+                self._set_review({"path": "confidence.stack.score", "min": bad_min})
+                _, errors = vm.validate_all(self.root)
+                self.assertTrue(any("review.min" in e for e in errors), errors)
+
+        # Non-finite floats (NaN, Infinity, -Infinity) both directly and via raw JSON
+        for non_finite in [float("nan"), float("inf"), float("-inf")]:
+            with self.subTest(min=non_finite):
+                errs = vm._validate_review("m", {"path": "confidence.stack.score", "min": non_finite})
+                self.assertTrue(any("review.min" in e for e in errs), errs)
+
+        sm_path = self.root / "scribe" / "manifest.json"
+        raw = sm_path.read_text(encoding="utf-8")
+        raw = raw.replace('"min": {"v": 2}', '"min": NaN')
+        sm_path.write_text(raw, encoding="utf-8")
+        _, errors = vm.validate_all(self.root)
+        self.assertTrue(any("review.min" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

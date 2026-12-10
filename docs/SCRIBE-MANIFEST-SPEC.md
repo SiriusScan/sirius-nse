@@ -84,8 +84,40 @@ scribe/<id>.lua        Scribe modules (<= 1 MiB, regular files, no symlinks)
 | `enabled_by_default` | boolean | Yes | Whether the scanner enables the module by default when running Scribe checks |
 | `references` | array of strings | Yes | Reference URLs (advisories, docs) |
 | `target_hints` | object | No | Informational target hints (`protocols`, `ports`, `services`); runtime selection is still decided by the module's `rule()` function |
+| `review` | object | No | Rule identifying when a completed `verdict = "unknown"` run with no `findings` becomes a patch review candidate (`path` required, optional finite numeric `min`; no other keys) |
 
 Every `scribe/*.lua` file in the repository must have a corresponding entry in `scribe/manifest.json`, and every entry in `scribe/manifest.json` must point to an existing file.
+
+### Optional `review` Rule
+
+A module that returns structured observation data under `output.data` without setting `findings` or `data.patch_review_candidate` can declare an optional `review` object in `scribe/manifest.json`:
+
+```json
+{
+  "example-stack-review": {
+    "id": "example-stack-review",
+    "path": "scribe/example-stack-review.lua",
+    "sha256": "<64-char-lowercase-hex>",
+    "dialect": "sirius",
+    "min_api_version": 1,
+    "title": "Example Stack Patch Review",
+    "description": "Collects non-destructive HTTP stack signals for manual patch review.",
+    "cve": [],
+    "severity": "medium",
+    "capabilities": ["http.get"],
+    "enabled_by_default": false,
+    "references": ["https://example.invalid/advisory"],
+    "review": {
+      "path": "confidence.stack.score",
+      "min": 2
+    }
+  }
+}
+```
+
+- `path` (required): 1 to 8 dot-separated segments inside `output.data`, each matching `^[A-Za-z0-9_]{1,64}$`.
+- `min` (optional): finite number (not a boolean, not a string). When `min` is present, the value at `path` must be a number `>= min`. When `min` is absent, the value at `path` must be boolean `true`.
+- No other keys are permitted inside `review`. While the scanner ignores an invalid `review` object with a warning, `tools/validate-manifests.py` rejects it so invalid rules cannot be published.
 
 ---
 
@@ -140,11 +172,19 @@ Any capability outside `["http.get", "http.head", "tcp.exchange"]` is rejected b
 
 ## How Results Surface in Sirius
 
-When `app-scanner` runs Scribe modules against discovered endpoints:
+When `app-scanner` runs a Scribe module against a discovered endpoint, completed results map to Sirius records as follows:
 
-1. **Structured findings**: Each item in `output.findings` is converted into a Sirius vulnerability record with its declared `id`, `title`, `severity`, `evidence`, `references`, and `metadata`.
-2. **Patch review candidates**: When a module completes with `verdict = "unknown"` and `output.data.patch_review_candidate == true` (for passive or non-destructive checks that identify exposed attack surface without proving patch level), Sirius surfaces a **single informational "patch review candidate" record** rather than a confirmed vulnerability.
-3. **Neutral / skipped / errored runs**: A completed module with `verdict = "unknown"`, no `findings`, and no `patch_review_candidate` flag—as well as skipped or errored runs—does not produce a vulnerability record.
+| Execution Result | Sirius Records Emitted |
+|---|---|
+| `output.findings` is non-empty | One vulnerability record per finding (using each finding's `id`, `title`, `severity`, `evidence`, `references`, `metadata`) |
+| `verdict == "vulnerable"` with no `findings` | One vulnerability record synthesized from manifest metadata (`id` = first entry in `cve`, else `SCRIBE-<MODULE-ID>`) |
+| `verdict == "unknown"` with no `findings`, and review candidate matched | One informational `"patch review candidate"` record (`SIRIUS-REVIEW-<CVE>`) |
+| Anything else (`not_vulnerable`, unmatched `unknown`, `skipped`, `error`) | Nothing |
+
+A completed `verdict == "unknown"` run with no `findings` is treated as a **patch review candidate** when **either**:
+
+1. `output.data.patch_review_candidate == true`, **or**
+2. The module's manifest entry defines `review` and the value at the dotted `review.path` inside `output.data` is a number `>= review.min` (or boolean `true` when `review.min` is omitted).
 
 ---
 

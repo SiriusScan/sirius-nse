@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -22,11 +23,13 @@ from pathlib import Path
 from typing import Any
 
 MAX_SCRIBE_MODULE_BYTES = 1024 * 1024  # 1 MiB
+MAX_REVIEW_PATH_SEGMENTS = 8
 
 SCRIBE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+REVIEW_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 
 ALLOWED_SEVERITIES = frozenset({"info", "low", "medium", "high", "critical"})
 ALLOWED_CAPABILITIES = frozenset({"http.get", "http.head", "tcp.exchange"})
@@ -45,9 +48,11 @@ ALLOWED_SCRIBE_MODULE_KEYS = frozenset(
         "enabled_by_default",
         "references",
         "target_hints",
+        "review",
     }
 )
 ALLOWED_TARGET_HINT_KEYS = frozenset({"protocols", "ports", "services"})
+ALLOWED_REVIEW_KEYS = frozenset({"path", "min"})
 
 # Legacy keys explicitly preserved for backward compatibility (see docs/MANIFEST-SPEC.md).
 LEGACY_NSE_KEYS = {
@@ -348,6 +353,47 @@ def _validate_target_hints(prefix: str, hints: Any) -> list[str]:
     return errors
 
 
+def _validate_review(prefix: str, review: Any) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(review, dict):
+        return [f"{prefix}.review: must be a JSON object"]
+
+    extra = set(review.keys()) - ALLOWED_REVIEW_KEYS
+    if extra:
+        errors.append(f"{prefix}.review: unexpected keys: {sorted(extra)}")
+
+    if "path" not in review:
+        errors.append(f"{prefix}.review: missing required field 'path'")
+    else:
+        path = review["path"]
+        if not isinstance(path, str) or not path:
+            errors.append(f"{prefix}.review.path: must be a non-empty string")
+        else:
+            segments = path.split(".")
+            if len(segments) > MAX_REVIEW_PATH_SEGMENTS:
+                errors.append(
+                    f"{prefix}.review.path: has {len(segments)} segments, exceeding maximum of {MAX_REVIEW_PATH_SEGMENTS}"
+                )
+            for idx, seg in enumerate(segments):
+                if not REVIEW_SEGMENT_RE.match(seg):
+                    errors.append(
+                        f"{prefix}.review.path: segment {idx} ({seg!r}) must match ^[A-Za-z0-9_]{{1,64}}$"
+                    )
+
+    if "min" in review:
+        min_val = review["min"]
+        if (
+            isinstance(min_val, bool)
+            or not isinstance(min_val, (int, float))
+            or not math.isfinite(min_val)
+        ):
+            errors.append(
+                f"{prefix}.review.min: must be a finite number (not a boolean or string), got {min_val!r}"
+            )
+
+    return errors
+
+
 def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> list[str]:
     errors: list[str] = []
     scribe_dir = repo_root / "scribe"
@@ -505,6 +551,9 @@ def validate_scribe_manifest(repo_root: Path, scribe_bin: str | None = None) -> 
 
         if "target_hints" in entry:
             errors.extend(_validate_target_hints(prefix, entry["target_hints"]))
+
+        if "review" in entry:
+            errors.extend(_validate_review(prefix, entry["review"]))
 
         if file_ok and full_path is not None:
             valid_modules_for_check.append((key, full_path))
