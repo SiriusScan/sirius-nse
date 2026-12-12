@@ -48,12 +48,3 @@ jobs:
           else
             echo "scripts/ directory not found or no .nse files present, skipping Lua linting."
           fi
-
-      - name: Send repository_dispatch to Sirius main repo
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: peter-evans/repository-dispatch@v3
-        with:
-          token: ${{ secrets.MAIN_REPO_ACCESS_TOKEN }}
-          repository: SiriusScan/Sirius
-          event-type: submodule-update
-          client-payload: '{ "submodule": "${{ github.repository }}", "commit_sha": "${{ github.sha }}", "ref": "${{ github.ref }}" }' 
